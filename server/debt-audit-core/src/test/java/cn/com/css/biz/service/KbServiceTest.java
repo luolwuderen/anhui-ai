@@ -16,6 +16,7 @@ import cn.com.css.biz.dto.SliceStrategy;
 import cn.com.css.biz.entity.BizKbChunk;
 import cn.com.css.biz.entity.BizKbDoc;
 import cn.com.css.biz.entity.BizKbLib;
+import cn.com.css.biz.entity.BizProject;
 import cn.com.css.biz.mapper.BizKbChunkMapper;
 import cn.com.css.biz.mapper.BizKbDocMapper;
 import cn.com.css.biz.mapper.BizKbLibMapper;
@@ -858,6 +859,58 @@ class KbServiceTest {
         assertThatThrownBy(() -> service.createLib(request))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("上级知识库不存在");
+    }
+
+    @Test
+    @DisplayName("手工新建项目库时忽略外部父节点，统一挂到项目知识库分组")
+    void shouldForceProjectLibUnderProjectRootOnCreate() {
+        KbCreateLibRequest request = new KbCreateLibRequest();
+        request.setName("新桥机场项目库");
+        request.setType("项目");
+        request.setScope("PROJECT");
+        request.setProjectId(15L);
+        request.setParentId(999L);
+        when(libMapper.selectCount(any())).thenReturn(0L);
+        BizProject project = new BizProject();
+        project.setId(15L);
+        when(projectMapper.selectById(15L)).thenReturn(project);
+        BizKbLib root = new BizKbLib();
+        root.setId(3L);
+        root.setName("项目知识库");
+        when(libMapper.selectOne(any(Wrapper.class))).thenReturn(root);
+
+        BizKbLib created = service.createLib(request);
+
+        ArgumentCaptor<BizKbLib> captor = ArgumentCaptor.forClass(BizKbLib.class);
+        verify(libMapper).insert(captor.capture());
+        assertThat(created.getParentId()).isEqualTo(3L);
+        assertThat(captor.getValue().getParentId()).isEqualTo(3L);
+        assertThat(captor.getValue().getScope()).isEqualTo("PROJECT");
+        assertThat(captor.getValue().getProjectId()).isEqualTo(15L);
+        verify(libMapper, never()).selectById(999L);
+    }
+
+    @Test
+    @DisplayName("自动准备项目知识库时挂到项目知识库分组")
+    void shouldForceProjectLibUnderProjectRootOnEnsure() {
+        BizProject project = new BizProject();
+        project.setId(15L);
+        project.setProjectName("新桥机场S1线");
+        when(projectMapper.selectById(15L)).thenReturn(project);
+        when(libMapper.selectCount(any())).thenReturn(0L);
+        BizKbLib root = new BizKbLib();
+        root.setId(3L);
+        root.setName("项目知识库");
+        when(libMapper.selectOne(any(Wrapper.class))).thenReturn(root);
+
+        KbService.ProjectLibResult result = service.ensureProjectLib(15L, null);
+
+        assertThat(result.created()).isTrue();
+        ArgumentCaptor<BizKbLib> captor = ArgumentCaptor.forClass(BizKbLib.class);
+        verify(libMapper).insert(captor.capture());
+        assertThat(captor.getValue().getParentId()).isEqualTo(3L);
+        assertThat(captor.getValue().getScope()).isEqualTo("PROJECT");
+        assertThat(captor.getValue().getProjectId()).isEqualTo(15L);
     }
 
     @Test

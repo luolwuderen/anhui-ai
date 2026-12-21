@@ -162,7 +162,8 @@ public class KbServiceImpl implements KbService {
                 ? project.getProjectName() + "-项目知识库" : preferredName.trim();
         BizKbLib lib = new BizKbLib();
         lib.setName(uniqueLibName(base, projectId));
-        lib.setParentId(0L);
+        // 项目库统一挂在当前租户的「项目知识库」分组下，避免侧边栏出现游离顶级项。
+        lib.setParentId(projectRootLib().getId());
         lib.setType("项目");
         lib.setDescription("项目材料解析与规则研判使用的项目级知识库");
         lib.setStatus("ENABLED");
@@ -232,9 +233,15 @@ public class KbServiceImpl implements KbService {
                 throw new BizException("仅项目成员可创建该项目的知识库");
             }
         }
-        Long parentId = request.getParentId() == null ? 0L : request.getParentId();
-        if (parentId > 0 && libMapper.selectById(parentId) == null) {
-            throw new BizException("上级知识库不存在");
+        Long parentId;
+        if (KbVisibilityService.SCOPE_PROJECT.equals(scope)) {
+            // 项目级知识库固定归属「项目知识库」分组，忽略前端传入的其他父节点。
+            parentId = projectRootLib().getId();
+        } else {
+            parentId = request.getParentId() == null ? 0L : request.getParentId();
+            if (parentId > 0 && libMapper.selectById(parentId) == null) {
+                throw new BizException("上级知识库不存在");
+            }
         }
         BizKbLib lib = new BizKbLib();
         lib.setName(request.getName().trim());
@@ -293,12 +300,18 @@ public class KbServiceImpl implements KbService {
         if (duplicated != null && duplicated > 0) {
             throw new BizException("知识库名称已存在");
         }
-        Long parentId = request.getParentId() == null ? 0L : request.getParentId();
-        if (parentId.equals(libId)) {
-            throw new BizException("上级知识库不能选择自身");
-        }
-        if (parentId > 0 && libMapper.selectById(parentId) == null) {
-            throw new BizException("上级知识库不存在");
+        Long parentId;
+        if (KbVisibilityService.SCOPE_PROJECT.equalsIgnoreCase(lib.getScope())) {
+            // 编辑项目库时同样固定在「项目知识库」分组下，避免被调整为顶级库。
+            parentId = projectRootLib().getId();
+        } else {
+            parentId = request.getParentId() == null ? 0L : request.getParentId();
+            if (parentId.equals(libId)) {
+                throw new BizException("上级知识库不能选择自身");
+            }
+            if (parentId > 0 && libMapper.selectById(parentId) == null) {
+                throw new BizException("上级知识库不存在");
+            }
         }
         String sliceStrategy = normalizeSliceStrategy(request.getSliceStrategy());
         String sliceConfig = normalizeSliceConfig(sliceStrategy, request.getSliceConfig());
@@ -769,22 +782,28 @@ public class KbServiceImpl implements KbService {
     /** 回填目标库：有项目级知识库时落项目库，否则回落全局「项目知识库」 */
     private BizKbLib backfillLib(Long projectId) {
         BizKbLib projectLib = projectLib(projectId);
-        return projectLib == null ? parseLib() : projectLib;
+        return projectLib == null ? projectRootLib() : projectLib;
     }
 
-    /** 定位解析产物回填知识库，不存在时自动创建 */
-    private BizKbLib parseLib() {
-        BizKbLib lib = libMapper.selectOne(new LambdaQueryWrapper<BizKbLib>()
+    /**
+     * 定位当前租户的「项目知识库」根分组；历史租户缺失时按默认种子口径补建。
+     * 查询经过租户插件过滤，不会跨租户取到同名库。
+     */
+    private BizKbLib projectRootLib() {
+        BizKbLib root = libMapper.selectOne(new LambdaQueryWrapper<BizKbLib>()
                 .eq(BizKbLib::getName, PARSE_LIB_NAME)
-                .last("limit 1"));
-        if (lib != null) {
-            return lib;
+                .eq(BizKbLib::getParentId, 0L)
+                .orderByAsc(BizKbLib::getId)
+                .last("LIMIT 1"));
+        if (root != null) {
+            return root;
         }
-        lib = new BizKbLib();
+        BizKbLib lib = new BizKbLib();
         lib.setName(PARSE_LIB_NAME);
         lib.setParentId(0L);
         lib.setType("项目");
-        lib.setDescription("项目申报材料解析后的结构化片段");
+        lib.setScope(KbVisibilityService.SCOPE_GLOBAL);
+        lib.setDescription("项目申报材料解析后的结构化片段与各项目知识库分组");
         lib.setStatus("ENABLED");
         lib.setFileCount(0);
         lib.setChunkCount(0);

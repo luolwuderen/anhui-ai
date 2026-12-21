@@ -23,6 +23,7 @@ class ParseResponse(BaseModel):
     blocks: List[Dict[str, Any]]
     tables: List[Dict[str, Any]]
     seals: List[Dict[str, Any]]
+    sealStatus: str = "DISABLED"
 
 
 class HealthResponse(BaseModel):

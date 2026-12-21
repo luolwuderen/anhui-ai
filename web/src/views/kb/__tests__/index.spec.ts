@@ -65,6 +65,16 @@ const libs = [
     status: 'ENABLED',
     fileCount: 74,
     chunkCount: 3260
+  },
+  {
+    id: 3,
+    name: '项目知识库',
+    type: '项目',
+    scope: 'GLOBAL',
+    parentId: 0,
+    status: 'ENABLED',
+    fileCount: 54,
+    chunkCount: 6600
   }
 ]
 
@@ -109,6 +119,9 @@ beforeEach(() => {
   mocks.indexKbDoc.mockResolvedValue({})
   mocks.uploadKbDoc.mockResolvedValue({})
   mocks.createKbLib.mockResolvedValue({})
+  mocks.fetchProjects.mockResolvedValue({
+    records: [{ id: 15, projectName: '合肥新桥机场S1线项目' }]
+  })
   mocks.fetchSliceStrategy.mockResolvedValue({
     chunkSize: 500,
     overlap: 80,
@@ -195,7 +208,7 @@ describe('知识库管理页', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(wrapper.findAll('.kb-sub')).toHaveLength(3)
+    expect(wrapper.findAll('.kb-sub')).toHaveLength(4)
     expect(wrapper.text()).toContain('专项债券政策法规库')
     expect(wrapper.text()).toContain('财政评审标准库')
     await wrapper.findAll('.kb-sub')[1].trigger('click')
@@ -259,6 +272,45 @@ describe('知识库管理页', () => {
       sliceStrategy: 'CLAUSE',
       sliceConfig: null
     })
+  })
+
+  it('新建项目知识库时自动归属「项目知识库」分组', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.find('.kb-side-ft .btn').trigger('click')
+    await wrapper.find('.modal input').setValue('新桥机场项目库')
+
+    const scopeSelect = wrapper
+      .findAll('.modal select')
+      .find((select) => (select.element as HTMLSelectElement).value === 'GLOBAL')!
+    await scopeSelect.setValue('PROJECT')
+    await flushPromises()
+
+    const parentSelect = wrapper
+      .findAll('.modal select')
+      .find((select) => select.find('option[value="3"]').exists())!
+    expect((parentSelect.element as HTMLSelectElement).value).toBe('3')
+    expect(parentSelect.attributes('disabled')).toBeDefined()
+
+    const projectSelect = wrapper
+      .findAll('.modal select')
+      .find((select) => select.find('option[value="15"]').exists())!
+    await projectSelect.setValue('15')
+
+    await wrapper.find('.kb-region-box input').setValue('安徽省')
+    await wrapper.find('.kb-region-box input').trigger('keydown.enter')
+    await wrapper.find('.modal-foot .btn.primary').trigger('click')
+    await flushPromises()
+
+    expect(mocks.createKbLib).toHaveBeenCalledWith(
+      expect.objectContaining({
+        name: '新桥机场项目库',
+        scope: 'PROJECT',
+        projectId: 15,
+        parentId: 3
+      })
+    )
   })
 
   it('打开切片策略抽屉展示生效参数与提示', async () => {

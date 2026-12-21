@@ -61,8 +61,11 @@ async def parse(payload: ParseRequest, authorization: str | None = Header(defaul
         logger.exception("解析失败")
         raise ParseError(f"解析失败：{exc}", 502) from exc
 
-    if payload.options.get("seal", True):
-        # 印章检测独立于解析引擎，配置 TextIn 凭据后自动补全 seals；失败只记日志不影响解析
+    seal_status = "DISABLED"
+    if payload.options.get("seal", True) and seal_configured():
+        # 印章检测独立于解析引擎，配置 TextIn 凭据后自动补全 seals；失败只记日志不影响解析。
+        # CONFIGURED 表示检测链路已配置并尝试执行；具体页码/印章以返回 seals 为准。
+        seal_status = "CONFIGURED"
         seals = await asyncio.to_thread(detect_seals, data, suffix)
         if seals:
             result.seals = seals
@@ -77,6 +80,7 @@ async def parse(payload: ParseRequest, authorization: str | None = Header(defaul
         blocks=result.blocks,
         tables=result.tables,
         seals=result.seals,
+        sealStatus=seal_status,
     )
 
 

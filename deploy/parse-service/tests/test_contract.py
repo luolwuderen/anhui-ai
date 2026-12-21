@@ -52,6 +52,7 @@ def test_parse_contract(monkeypatch):
     assert body["stampCount"] == 0
     assert body["textLength"] == len(body["text"])
     assert body["confidence"] == 0.93
+    assert body["sealStatus"] == "DISABLED"
     assert body["blocks"][0]["page"] == 1
 
 

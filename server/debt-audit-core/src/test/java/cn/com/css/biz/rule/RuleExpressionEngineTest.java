@@ -89,6 +89,38 @@ class RuleExpressionEngineTest {
     }
 
     @Test
+    @DisplayName("文本相似度：忽略空白、标点和全半角差异，按阈值判定")
+    void shouldCompareTextSimilarity() {
+        Map<String, Object> vars = Map.of(
+                "A@SFA", "合肥新桥机场 S1 线工程（寿县建设段）",
+                "B@UNIT", "合肥新桥机场S1线工程(寿县建设段)"
+        );
+
+        RuleEvalResult pass = engine.evaluate("TEXT_SIMILAR(A@SFA, B@UNIT, 0.95)", vars);
+        assertThat(pass.getConclusion()).isEqualTo(RuleEvalResult.PASS);
+
+        RuleEvalResult fail = engine.evaluate("TEXT_SIMILAR(A@SFA, \"完全不同的项目名称\", 0.90)", vars);
+        assertThat(fail.getConclusion()).isEqualTo(RuleEvalResult.FAIL);
+    }
+
+    @Test
+    @DisplayName("金额一致：兼容千分位、万元/亿元单位和取整差异")
+    void shouldCompareAmountWithUnitAndRounding() {
+        Map<String, Object> vars = Map.of(
+                "A@SFA", "项目总投资 401,328.44 万元",
+                "B@UNIT", "401328",
+                "C@CPB", "40.132844 亿元"
+        );
+
+        assertThat(engine.evaluate("AMOUNT_EQ(A@SFA, B@UNIT)", vars).getConclusion())
+                .isEqualTo(RuleEvalResult.PASS);
+        assertThat(engine.evaluate("AMOUNT_EQ(A@SFA, C@CPB)", vars).getConclusion())
+                .isEqualTo(RuleEvalResult.PASS);
+        assertThat(engine.evaluate("AMOUNT_EQ(A@SFA, \"300000万元\")", vars).getConclusion())
+                .isEqualTo(RuleEvalResult.FAIL);
+    }
+
+    @Test
     @DisplayName("表达式必须返回布尔结果")
     void shouldRejectNonBooleanResult() {
         assertThatThrownBy(() -> engine.evaluate("IMPL-A04@SFA + 1", Map.of("IMPL-A04@SFA", "1")))

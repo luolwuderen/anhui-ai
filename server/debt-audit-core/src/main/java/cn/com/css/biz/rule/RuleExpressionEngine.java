@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.text.Normalizer;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -425,6 +426,31 @@ public class RuleExpressionEngine {
                         return ln.subtract(rn).abs().compareTo(tol) <= 0;
                     };
                 }
+                case "TEXT_SIMILAR" -> {
+                    require(name, count, 3);
+                    Node a = args.get(0);
+                    Node b = args.get(1);
+                    Node thresholdNode = args.get(2);
+                    yield ctx -> {
+                        String left = normalizeText(text(a.eval(ctx)));
+                        String right = normalizeText(text(b.eval(ctx)));
+                        BigDecimal thresholdValue = number(thresholdNode.eval(ctx));
+                        double threshold = thresholdValue.doubleValue();
+                        if (threshold < 0 || threshold > 1) {
+                            throw new ExpressionException("文本相似度阈值须在 0~1 之间");
+                        }
+                        if (left.isEmpty() || right.isEmpty()) {
+                            return false;
+                        }
+                        return textSimilarity(left, right) + 1e-9 >= threshold;
+                    };
+                }
+                case "AMOUNT_EQ" -> {
+                    require(name, count, 2);
+                    Node a = args.get(0);
+                    Node b = args.get(1);
+                    yield ctx -> amountEquals(a.eval(ctx), b.eval(ctx));
+                }
                 case "DATE_BEFORE", "DATE_AFTER" -> {
                     require(name, count, 2);
                     Node a = args.get(0);
@@ -633,8 +659,95 @@ public class RuleExpressionEngine {
         try {
             return new BigDecimal(raw);
         } catch (NumberFormatException e) {
+            return firstAmount(value);
+        }
+    }
+
+    private static final Pattern AMOUNT_PATTERN = Pattern.compile("[-+]?\\d[\\d,]*(?:\\.\\d+)?");
+
+    /** 从“总投资 45,300.00 万元”等含单位/说明的文本中提取金额，并统一换算为万元。 */
+    private static BigDecimal amountInWan(Object value) {
+        if (value == null) {
             return null;
         }
+        if (value instanceof Number n) {
+            return new BigDecimal(n.toString());
+        }
+        String raw = String.valueOf(value).trim();
+        Matcher matcher = AMOUNT_PATTERN.matcher(raw);
+        if (!matcher.find()) {
+            return null;
+        }
+        BigDecimal amount;
+        try {
+            amount = new BigDecimal(matcher.group().replace(",", "").replace("，", ""));
+        } catch (NumberFormatException e) {
+            return null;
+        }
+        if (raw.contains("亿元")) {
+            return amount.multiply(BigDecimal.valueOf(10_000));
+        }
+        if (raw.contains("元") && !raw.contains("万元")) {
+            return amount.divide(BigDecimal.valueOf(10_000), 6, RoundingMode.HALF_UP);
+        }
+        return amount;
+    }
+
+    private static boolean amountEquals(Object left, Object right) {
+        BigDecimal a = amountInWan(left);
+        BigDecimal b = amountInWan(right);
+        if (a == null || b == null) {
+            return false;
+        }
+        if (a.compareTo(b) == 0) {
+            return true;
+        }
+        BigDecimal roundedA = a.setScale(0, RoundingMode.DOWN);
+        BigDecimal roundedB = b.setScale(0, RoundingMode.DOWN);
+        return roundedA.compareTo(roundedB) == 0;
+    }
+
+    private static BigDecimal firstAmount(Object value) {
+        return amountInWan(value);
+    }
+
+    private static String normalizeText(String value) {
+        if (value == null) {
+            return "";
+        }
+        String normalized = Normalizer.normalize(value, Normalizer.Form.NFKC);
+        return normalized.replaceAll("[\\s\\p{Cf}]+", "")
+                .replaceAll("[《》\"'“”‘’()（）\\[\\]【】]", "")
+                .toLowerCase(Locale.ROOT);
+    }
+
+    /** 基于编辑距离的相似度，返回 0~1；短文本也按字符差异稳定计算。 */
+    private static double textSimilarity(String left, String right) {
+        int maxLength = Math.max(left.length(), right.length());
+        if (maxLength == 0) {
+            return 1.0;
+        }
+        return 1.0 - (double) levenshtein(left, right) / maxLength;
+    }
+
+    private static int levenshtein(String left, String right) {
+        int[] previous = new int[right.length() + 1];
+        int[] current = new int[right.length() + 1];
+        for (int j = 0; j <= right.length(); j++) {
+            previous[j] = j;
+        }
+        for (int i = 1; i <= left.length(); i++) {
+            current[0] = i;
+            for (int j = 1; j <= right.length(); j++) {
+                int cost = left.charAt(i - 1) == right.charAt(j - 1) ? 0 : 1;
+                current[j] = Math.min(Math.min(current[j - 1] + 1, previous[j] + 1),
+                        previous[j - 1] + cost);
+            }
+            int[] swap = previous;
+            previous = current;
+            current = swap;
+        }
+        return previous[right.length()];
     }
 
     public static String text(Object value) {

@@ -498,10 +498,16 @@
           </div>
           <div class="field">
             <label>上级知识库</label>
-            <select v-model="createLibState.parentId">
+            <select
+              v-model="createLibState.parentId"
+              :disabled="createLibState.scope === 'PROJECT'"
+            >
               <option :value="0">顶级知识库</option>
               <option v-for="lib in parentLibOptions" :key="lib.id" :value="lib.id">{{ lib.name }}</option>
             </select>
+            <small v-if="createLibState.scope === 'PROJECT'" class="kb-field-hint">
+              项目知识库统一放在「项目知识库」分组下
+            </small>
           </div>
           <div class="field">
             <label>所属区划 <em>*</em></label>
@@ -556,7 +562,7 @@
           </div>
           <div class="field">
             <label>归属范围</label>
-            <select v-model="createLibState.scope">
+            <select v-model="createLibState.scope" @change="onScopeChange">
               <option value="GLOBAL">全局（所有登录用户可见）</option>
               <option value="PROJECT">项目（仅项目成员可见）</option>
             </select>
@@ -763,6 +769,14 @@ const libSliceState = reactive({
   custom: { chunkSize: 512, overlap: 64, headingDetect: true }
 })
 const parentLibOptions = computed(() => libs.value.filter((l: any) => l.scope !== 'PROJECT'))
+const projectRootLib = computed(() =>
+  libs.value.find((l: any) => l.name === '项目知识库' && l.scope !== 'PROJECT')
+)
+function onScopeChange() {
+  if (createLibState.scope === 'PROJECT') {
+    createLibState.parentId = projectRootLib.value?.id || 0
+  }
+}
 const libRows = computed(() => {
   const rows: Array<{ lib: any; depth: number }> = []
   const children = new Map<number, any[]>()
@@ -1160,6 +1174,9 @@ function openEditLib() {
   createLibState.scope = lib.scope || 'GLOBAL'
   createLibState.projectId = lib.projectId || null
   createLibState.parentId = lib.parentId || 0
+  if (createLibState.scope === 'PROJECT' && projectRootLib.value) {
+    createLibState.parentId = projectRootLib.value.id
+  }
   createLibState.regions = lib.regionCodes
     ? String(lib.regionCodes).split(/[,，]/).map((item) => item.trim()).filter(Boolean)
     : []
@@ -1398,6 +1415,14 @@ onMounted(async () => {
 .kb-region-tag i {
   cursor: pointer;
   font-style: normal;
+}
+
+.kb-field-hint {
+  display: block;
+  margin-top: 4px;
+  color: #8a94a6;
+  font-size: 12px;
+  line-height: 1.4;
 }
 
 .kb-slice-box {

@@ -1,5 +1,6 @@
 package cn.com.css.integration;
 
+import cn.com.css.biz.rule.RuleExpressionEngine;
 import org.flywaydb.core.Flyway;
 import org.flywaydb.core.api.MigrationInfoService;
 import org.junit.jupiter.api.DisplayName;
@@ -46,7 +47,7 @@ class MigrationIdempotencyTest {
             MigrationInfoService afterFirst = flyway.info();
             assertThat(afterFirst.pending()).as("首次迁移后不应存在 pending 迁移").isEmpty();
             int appliedAfterFirst = afterFirst.applied().length;
-            assertThat(appliedAfterFirst).as("至少迁移到 V92").isGreaterThanOrEqualTo(92);
+            assertThat(appliedAfterFirst).as("至少迁移到 V98").isGreaterThanOrEqualTo(98);
 
             // 第二次：幂等，不应新增也不应抛异常
             flyway.migrate();
@@ -79,6 +80,68 @@ class MigrationIdempotencyTest {
                         .as("指标级提示词不再重复定义 JSON 契约").isGreaterThan(0);
                 assertThat(scalar(c, "SELECT COUNT(*) FROM sys_param WHERE param_key LIKE 'resource.queue.%'"))
                         .as("资源队列参数").isEqualTo(8);
+
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_rule WHERE code IN "
+                        + "('R-2026-021','R-2026-102','R-2026-103','R-2026-104',"
+                        + "'R-2026-063','R-2026-105','R-2026-012','R-2026-065','R-2026-106') "
+                        + "AND rule_type='CODE' AND status='EFFECTIVE' AND expression IS NOT NULL"))
+                        .as("V93 第一批材料合规与一致性规则").isEqualTo(9);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_dict_item "
+                        + "WHERE type_code='rule_var_doc' AND code='APR'"))
+                        .as("批复材料变量文档字典").isEqualTo(1);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_indicator WHERE code IN "
+                        + "('IMPL-A09','FIN-B12','LAW-C05','LAW-C06',"
+                        + "'APR-E01','APR-E02','APR-E03','UNIT-D13')"))
+                        .as("V93 补充指标").isEqualTo(8);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_rule_strategy_rel rel "
+                        + "JOIN biz_rule_strategy s ON s.id=rel.strategy_id "
+                        + "WHERE s.name='智能辅审模型V1-材料与一致性'"))
+                        .as("V93 策略关联规则数").isEqualTo(9);
+
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_rule WHERE code IN "
+                        + "('R-2026-107','R-2026-108','R-2026-109','R-2026-110','R-2026-111') "
+                        + "AND rule_type='CODE' AND status='EFFECTIVE' AND expression IS NOT NULL"))
+                        .as("V94 第二批项目合规规则").isEqualTo(5);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_rule WHERE code IN "
+                        + "('R-2026-112','R-2026-113','R-2026-114','R-2026-115') "
+                        + "AND rule_type='CODE' AND status='EFFECTIVE' AND expression IS NOT NULL"))
+                        .as("V95 第三批成本资本金预算规则").isEqualTo(4);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_rule WHERE code REGEXP "
+                        + "'^R-2026-2(0[1-9]|1[0-9]|2[0-3])$' "
+                        + "AND rule_type='CODE' AND status='EFFECTIVE' AND expression IS NOT NULL"))
+                        .as("V96 第四批23类收入规则").isEqualTo(23);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM information_schema.TABLES "
+                        + "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='biz_project_budget'"))
+                        .as("收支预算明细表").isEqualTo(1);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM information_schema.TABLES "
+                        + "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN "
+                        + "('biz_revenue_benchmark','biz_project_revenue_detail')"))
+                        .as("收入基准与项目收入明细表").isEqualTo(2);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_revenue_benchmark "
+                        + "WHERE income_type IN ('TOLL','SERVICE_AREA','SUBSIDY')"))
+                        .as("23类收入依据目录至少含代表类型").isGreaterThanOrEqualTo(3);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_dict_item "
+                        + "WHERE type_code='rule_var_doc' AND code IN ('BUD','REV')"))
+                        .as("预算与收入变量文档字典").isEqualTo(2);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_kb_lib p "
+                        + "LEFT JOIN biz_kb_lib r ON r.id = p.parent_id "
+                        + "WHERE p.scope='PROJECT' AND (r.id IS NULL OR r.name <> '项目知识库')"))
+                        .as("V98 后项目库均应挂在「项目知识库」分组下").isZero();
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_kb_lib "
+                        + "WHERE name='项目知识库' AND scope='GLOBAL' AND parent_id=0"))
+                        .as("项目知识库根分组存在").isEqualTo(1);
+
+                RuleExpressionEngine expressionEngine = new RuleExpressionEngine();
+                int compiledExpressions = 0;
+                try (PreparedStatement ps = c.prepareStatement(
+                        "SELECT code, expression FROM biz_rule WHERE expression IS NOT NULL");
+                     ResultSet rs = ps.executeQuery()) {
+                    while (rs.next()) {
+                        expressionEngine.compile(rs.getString("expression"));
+                        compiledExpressions++;
+                    }
+                }
+                assertThat(compiledExpressions).as("所有种子表达式均可编译").isGreaterThanOrEqualTo(9);
 
                 // 租户隔离（V61）：默认租户就位，业务表带 tenant_id，唯一键含租户前缀
                 assertThat(scalar(c, "SELECT COUNT(*) FROM sys_tenant WHERE id = 1 AND tenant_code = 'DEFAULT'"))

@@ -10,10 +10,16 @@ import cn.com.css.biz.entity.BizIndicator;
 import cn.com.css.biz.entity.BizIndicatorValue;
 import cn.com.css.biz.entity.BizKbDoc;
 import cn.com.css.biz.entity.BizKbLib;
+import cn.com.css.biz.entity.BizParseTask;
 import cn.com.css.biz.entity.BizProject;
+import cn.com.css.biz.entity.BizProjectArchive;
+import cn.com.css.biz.entity.BizProjectFile;
 import cn.com.css.biz.entity.BizRule;
 import cn.com.css.biz.mapper.BizIndicatorMapper;
 import cn.com.css.biz.mapper.BizIndicatorValueMapper;
+import cn.com.css.biz.mapper.BizParseTaskMapper;
+import cn.com.css.biz.mapper.BizProjectArchiveMapper;
+import cn.com.css.biz.mapper.BizProjectFileMapper;
 import cn.com.css.biz.mapper.BizProjectMapper;
 import cn.com.css.biz.mapper.BizRuleMapper;
 import cn.com.css.biz.rule.RuleExpressionEngine;
@@ -62,6 +68,27 @@ class WorkflowNodeHandlersTest {
     private BizProjectMapper projectMapper;
 
     @Mock
+    private BizProjectArchiveMapper projectArchiveMapper;
+
+    @Mock
+    private BizParseTaskMapper parseTaskMapper;
+
+    @Mock
+    private BizProjectFileMapper projectFileMapper;
+
+    @Mock
+    private ProjectComplianceResolver complianceResolver;
+
+    @Mock
+    private BudgetEvidenceResolver budgetEvidenceResolver;
+
+    @Mock
+    private CostEvidenceResolver costEvidenceResolver;
+
+    @Mock
+    private RevenueEvidenceResolver revenueEvidenceResolver;
+
+    @Mock
     private BizIndicatorMapper indicatorMapper;
 
     @Mock
@@ -93,6 +120,8 @@ class WorkflowNodeHandlersTest {
         // 纯 Mockito 单测没有 MyBatis 启动流程，需手动初始化实体列缓存供 Lambda 条件构造使用
         MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
         TableInfoHelper.initTableInfo(assistant, BizProject.class);
+        TableInfoHelper.initTableInfo(assistant, BizProjectFile.class);
+        TableInfoHelper.initTableInfo(assistant, BizParseTask.class);
         TableInfoHelper.initTableInfo(assistant, BizIndicator.class);
         TableInfoHelper.initTableInfo(assistant, BizIndicatorValue.class);
         TableInfoHelper.initTableInfo(assistant, BizRule.class);
@@ -715,6 +744,128 @@ class WorkflowNodeHandlersTest {
     }
 
     @Test
+    @DisplayName("规则节点：UNIT-D02 总投资从项目一户式档案补齐")
+    void ruleNodeLoadsInvestmentFromProjectArchive() {
+        BizRule rule = rule("R-2026-012", EFFECTIVE, "AMOUNT_EQ(IMPL-A04@SFA, UNIT-D02@UNIT)");
+        when(ruleMapper.selectList(any())).thenReturn(List.of(rule));
+
+        BizIndicator implMeta = new BizIndicator();
+        implMeta.setCode("IMPL-A04");
+        implMeta.setCategory("IMPL");
+        BizIndicator unitMeta = new BizIndicator();
+        unitMeta.setCode("UNIT-D02");
+        unitMeta.setCategory("UNIT");
+        unitMeta.setFieldName("invest_amount");
+        when(indicatorMapper.selectList(any())).thenReturn(List.of(implMeta, unitMeta));
+
+        BizProject project = new BizProject();
+        project.setId(15L);
+        when(projectMapper.selectById(15L)).thenReturn(project);
+
+        BizProjectArchive archive = new BizProjectArchive();
+        archive.setProjectId(15L);
+        archive.setInvestAmount(new BigDecimal("401328.44"));
+        when(projectArchiveMapper.selectById(15L)).thenReturn(archive);
+
+        Map<String, Object> indicator = new LinkedHashMap<>();
+        indicator.put("code", "IMPL-A04");
+        indicator.put("value", "401328.44");
+        indicator.put("sourceDoc", "《实施方案》");
+        indicator.put("category", "IMPL");
+
+        Map<String, Object> output = new RuleNodeHandler(new RuleExpressionEngine(), ruleMapper, variableAssembler())
+                .handle(node(WorkflowNodeTypes.RULE, Map.of("ruleSet", "R-2026-012")),
+                        Map.of("projectId", 15, "indicators", List.of(indicator)), Map.of());
+
+        assertThat(output).containsEntry("passedCount", 1)
+                .containsEntry("insufficientCount", 0);
+    }
+
+    @Test
+    @DisplayName("规则节点：材料规则结果携带逐文件核验明细和定位文件")
+    void ruleNodeAppendsMaterialEvidence() {
+        String expression = "MAT_PRESENT@SFA = 1 AND MAT_FORMAT_OK@SFA = 1 AND MAT_NAME_OK@SFA = 1 "
+                + "AND MAT_FIRST_KEYWORD_OK@SFA = 1 AND MAT_FIRST_SEAL_COUNT@SFA >= 1 "
+                + "AND MAT_TEXT_LENGTH@SFA > 0 AND MAT_DUPLICATE_OK@SFA = 1";
+        BizRule rule = rule("R-2026-021", EFFECTIVE, expression);
+        when(ruleMapper.selectList(any())).thenReturn(List.of(rule));
+        when(projectFileMapper.selectList(any())).thenReturn(List.of());
+
+        BizParseTask task = new BizParseTask();
+        task.setFileName("实施方案.pdf");
+        task.setDocType("IMPLEMENT_PLAN");
+        task.setStatus(BizParseTask.STATUS_SUCCESS);
+        task.setParseMethod(BizParseTask.METHOD_REAL);
+        task.setResultJson("""
+                {"text":"项目实施方案正文","blocks":[{"page":1,"text":"项目实施方案"}],
+                 "seals":[{"page":1}],"sealStatus":"CONFIGURED"}
+                """);
+        when(parseTaskMapper.selectList(any())).thenReturn(List.of(task));
+
+        Map<String, Object> output = new RuleNodeHandler(new RuleExpressionEngine(), ruleMapper, variableAssembler())
+                .handle(node(WorkflowNodeTypes.RULE, Map.of("ruleSet", "R-2026-021")),
+                        Map.of("projectId", 1), Map.of());
+
+        assertThat(output).containsEntry("passedCount", 1);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> item = (Map<String, Object>) ((List<?>) output.get("rules")).get(0);
+        assertThat(item.get("message").toString())
+                .contains("核验明细")
+                .contains("首页印章 1 枚")
+                .containsOnlyOnce("文件名关键字符合");
+        assertThat(item).containsEntry("locationFile", "实施方案.pdf");
+    }
+
+    @Test
+    @DisplayName("规则节点：一致性规则不追加材料核验明细")
+    void consistencyRuleDoesNotAppendMaterialEvidence() {
+        String expression = "TEXT_SIMILAR(IMPL-A01@SFA, UNIT-D01@UNIT, 0.90)";
+        BizRule rule = rule("R-2026-063", EFFECTIVE, expression);
+        when(ruleMapper.selectList(any())).thenReturn(List.of(rule));
+
+        BizIndicator implMeta = new BizIndicator();
+        implMeta.setCode("IMPL-A01");
+        implMeta.setCategory("IMPL");
+        BizIndicator unitMeta = new BizIndicator();
+        unitMeta.setCode("UNIT-D01");
+        unitMeta.setCategory("UNIT");
+        unitMeta.setFieldName("projectName");
+        when(indicatorMapper.selectList(any())).thenReturn(List.of(implMeta, unitMeta));
+
+        BizProject project = new BizProject();
+        project.setId(1L);
+        project.setProjectName("测试项目");
+        when(projectMapper.selectById(1L)).thenReturn(project);
+        when(projectFileMapper.selectList(any())).thenReturn(List.of());
+
+        BizParseTask task = new BizParseTask();
+        task.setFileName("实施方案.pdf");
+        task.setStatus(BizParseTask.STATUS_SUCCESS);
+        task.setParseMethod(BizParseTask.METHOD_REAL);
+        task.setResultJson("""
+                {"text":"测试项目实施方案","blocks":[{"page":1,"text":"测试项目实施方案"}],
+                 "seals":[{"page":1}],"sealStatus":"CONFIGURED"}
+                """);
+        when(parseTaskMapper.selectList(any())).thenReturn(List.of(task));
+
+        Map<String, Object> indicator = new LinkedHashMap<>();
+        indicator.put("code", "IMPL-A01");
+        indicator.put("value", "测试项目");
+        indicator.put("sourceDoc", "《实施方案》");
+        indicator.put("category", "IMPL");
+
+        Map<String, Object> output = new RuleNodeHandler(new RuleExpressionEngine(), ruleMapper, variableAssembler())
+                .handle(node(WorkflowNodeTypes.RULE, Map.of("ruleSet", "R-2026-063")),
+                        Map.of("projectId", 1, "indicators", List.of(indicator)), Map.of());
+
+        assertThat(output).containsEntry("passedCount", 1);
+        @SuppressWarnings("unchecked")
+        Map<String, Object> item = (Map<String, Object>) ((List<?>) output.get("rules")).get(0);
+        assertThat(item.get("message").toString()).doesNotContain("材料核验");
+        assertThat(item).doesNotContainKey("locationFile");
+    }
+
+    @Test
     @DisplayName("规则节点：判定不通过且配置一票否决时输出 VETO")
     void ruleNodeAppliesVeto() {
         BizRule rule = rule("R-2026-002", EFFECTIVE, "IMPL-A04@SFA < 100");
@@ -875,7 +1026,15 @@ class WorkflowNodeHandlersTest {
     private static final String EFFECTIVE = BizRule.STATUS_EFFECTIVE;
 
     private RuleVariableAssembler variableAssembler() {
-        return new RuleVariableAssembler(dictItemMapper, indicatorValueMapper, indicatorMapper, projectMapper);
+        MaterialEvidenceResolver materialEvidenceResolver = new MaterialEvidenceResolver(
+                parseTaskMapper, projectFileMapper, new ObjectMapper());
+        org.mockito.Mockito.lenient().when(complianceResolver.resolve(any())).thenReturn(Map.of());
+        org.mockito.Mockito.lenient().when(budgetEvidenceResolver.resolve(any())).thenReturn(Map.of());
+        org.mockito.Mockito.lenient().when(costEvidenceResolver.resolve(any())).thenReturn(Map.of());
+        org.mockito.Mockito.lenient().when(revenueEvidenceResolver.resolve(any())).thenReturn(Map.of());
+        return new RuleVariableAssembler(dictItemMapper, indicatorValueMapper, indicatorMapper,
+                projectMapper, projectArchiveMapper, materialEvidenceResolver, complianceResolver,
+                budgetEvidenceResolver, costEvidenceResolver, revenueEvidenceResolver);
     }
 
     private WorkflowNode node(String type) {

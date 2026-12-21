@@ -22,6 +22,8 @@ public class DocumentParseResult {
     private List<Map<String, Object>> blocks;
     private List<Map<String, Object>> tables;
     private List<Map<String, Object>> seals;
+    /** 印章检测状态：CONFIGURED / DISABLED / FAILED，旧解析结果可能为空 */
+    private String sealStatus;
     /** 服务端返回的原始 JSON，落库留痕 */
     private String rawJson;
 }

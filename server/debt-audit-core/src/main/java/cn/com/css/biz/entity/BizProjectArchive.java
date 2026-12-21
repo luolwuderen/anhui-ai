@@ -17,6 +17,12 @@ public class BizProjectArchive {
     private String bondTerm;
     private String buildStatus;
     private String startDate;
+    private String planFinishDate;
     private String annualCost;
     private String coverage;
+    private Integer capitalFlag;
+    private BigDecimal capitalAmount;
+    private BigDecimal capitalRatio;
+    private BigDecimal issuedAmount;
+    private BigDecimal fundUsageRatio;
 }
