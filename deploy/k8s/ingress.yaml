@@ -1,0 +1,26 @@
+# 可选：集群已安装 Ingress Controller（如 ingress-nginx）时启用
+# kubectl apply -f deploy/k8s/ingress.yaml
+# 访问：http://debt-audit.example.com/（前端），/api 由前端 Nginx 继续反代到 backend
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: debt-audit
+  namespace: debt-audit
+  labels:
+    app.kubernetes.io/part-of: debt-audit
+  annotations:
+    nginx.ingress.kubernetes.io/proxy-body-size: 50m
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "300"
+spec:
+  ingressClassName: nginx
+  rules:
+    - host: debt-audit.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: web
+                port:
+                  number: 80

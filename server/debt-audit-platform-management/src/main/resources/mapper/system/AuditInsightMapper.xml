@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.system.mapper.AuditInsightMapper">
+    <sql id="FILTER"><if test='query.keyword != null'> and (username like concat('%', #{query.keyword}, '%') or module like concat('%', #{query.keyword}, '%') or action like concat('%', #{query.keyword}, '%') or target like concat('%', #{query.keyword}, '%'))</if><if test='query.module != null'> and module = #{query.module}</if><if test='query.username != null'> and username like concat('%', #{query.username}, '%')</if><if test='query.result != null'> and result = #{query.result}</if><if test='query.start != null'> and create_time &gt;= #{query.start}</if><if test='query.end != null'> and create_time &lt;= #{query.end}</if><if test='query.nightOnly != null'> and (extract(hour from create_time) &lt; #{query.nightEnd} or extract(hour from create_time) &gt;= #{query.nightStart})</if><if test='query.hour != null'> and extract(hour from create_time) = #{query.hour}</if></sql>
+    <sql id="SUMMARY">select count(*) as total, coalesce(sum(case when result = 'SUCCESS' then 1 else 0 end), 0) as successCount, coalesce(sum(case when result = 'FAIL' then 1 else 0 end), 0) as failCount, count(distinct username) as operatorCount, count(distinct module) as moduleCount, coalesce(sum(case when action like '%导出%' then 1 else 0 end), 0) as exportCount, coalesce(sum(case when extract(hour from create_time) &lt; #{query.nightEnd} or extract(hour from create_time) &gt;= #{query.nightStart} then 1 else 0 end), 0) as nightCount, coalesce(sum(case when module = '用户授权' and result = 'FAIL' then 1 else 0 end), 0) as deniedGrantCount from sys_audit_log where 1 = 1</sql>
+    <sql id="LOG_COLUMNS">id, user_id, username, module, action, target, result, detail, ip, prev_hash, hash, create_time</sql>
+
+    <select id="selectSummary"><include refid="SUMMARY"/><include refid="FILTER"/></select>
+
+    <select id="selectDaily">select cast(create_time as date) as day, count(*) as num, coalesce(sum(case when result = 'FAIL' then 1 else 0 end), 0) as extra from sys_audit_log where 1 = 1 and create_time &gt;= #{query.trendStart}<include refid="FILTER"/> group by cast(create_time as date)</select>
+
+    <select id="selectHourly">select extract(hour from create_time) as hour, count(*) as num, coalesce(sum(case when result = 'FAIL' then 1 else 0 end), 0) as extra from sys_audit_log where 1 = 1<include refid="FILTER"/> group by extract(hour from create_time)</select>
+
+    <select id="selectModuleStats">select module as name, count(*) as num from sys_audit_log where 1 = 1<include refid="FILTER"/> group by module order by num desc limit #{limit}</select>
+
+    <select id="selectOperatorTop">select username as name, count(*) as num from sys_audit_log where 1 = 1<include refid="FILTER"/> group by username order by num desc limit #{limit}</select>
+
+    <select id="selectModules">select distinct module from sys_audit_log where module is not null and module &lt;&gt; '' order by module</select>
+
+    <select id="countAll">select count(*) from sys_audit_log</select>
+
+    <select id="selectHashRows">select id, prev_hash as prevHash, hash, create_time as createTime from sys_audit_log order by id desc limit #{limit}</select>
+
+    <select id="selectLog">select <include refid="LOG_COLUMNS"/> from sys_audit_log where id = #{id}</select>
+
+    <select id="selectPrev">select id, prev_hash as prevHash, hash, create_time as createTime from sys_audit_log where id &lt; #{id} order by id desc limit 1</select>
+
+    <select id="selectNext">select id, prev_hash as prevHash, hash, create_time as createTime from sys_audit_log where id &gt; #{id} order by id asc limit 1</select>
+
+    <select id="selectRows">select <include refid="LOG_COLUMNS"/> from sys_audit_log where 1 = 1<include refid="FILTER"/> order by id desc limit #{limit}</select>
+
+    <select id="selectFailedLoginTop">select username as name, count(*) as num from sys_login_log where success = 0 and create_time &gt;= #{start} and create_time &lt;= #{end} group by username order by num desc limit #{limit}</select>
+
+    <select id="countFailedLogin">select count(*) from sys_login_log where success = 0 and create_time &gt;= #{start} and create_time &lt;= #{end}</select>
+
+    <select id="selectDeniedGrantTop">select username as name, count(*) as num from sys_audit_log where module = '用户授权' and result = 'FAIL'<if test='query.start != null'> and create_time &gt;= #{query.start}</if><if test='query.end != null'> and create_time &lt;= #{query.end}</if> group by username order by num desc limit #{limit}</select>
+
+    <select id="selectNightOperatorTop">select username as name, count(*) as num from sys_audit_log where 1 = 1<include refid="FILTER"/> and (extract(hour from create_time) &lt; #{query.nightEnd} or extract(hour from create_time) &gt;= #{query.nightStart}) group by username order by num desc limit #{limit}</select>
+
+    <select id="selectUserRows">select <include refid="LOG_COLUMNS"/> from sys_audit_log where username = #{username} and create_time &gt;= #{start} and create_time &lt;= #{end} order by id desc limit #{limit}</select>
+
+    <select id="selectLoginEvents">select id, username, real_name as realName, dept_name as deptName, ip, client, login_type as loginType, success, fail_reason as failReason, create_time as createTime from sys_login_log where create_time &gt;= #{start} and create_time &lt;= #{end}<if test='username != null'> and username = #{username}</if> order by create_time desc limit #{limit}</select>
+
+    <select id="countLogin">select count(*) from sys_login_log where create_time &gt;= #{start} and create_time &lt;= #{end}<if test='username != null'> and username = #{username}</if></select>
+
+    <select id="countLoginFailed">select count(*) from sys_login_log where success = 0 and create_time &gt;= #{start} and create_time &lt;= #{end}<if test='username != null'> and username = #{username}</if></select>
+
+    <select id="countActiveSessions">select count(*) from sys_user_session s left join sys_user u on u.id = s.user_id where s.status = 1 and u.username = #{username}</select>
+
+    <select id="selectActiveSessionIps">select s.ip as ip, count(*) as num, max(s.last_active_time) as lastActiveTime from sys_user_session s left join sys_user u on u.id = s.user_id where s.status = 1 and u.username = #{username} group by s.ip order by num desc limit #{limit}</select>
+
+    <select id="selectObjectRows">select module, target, count(*) as num, count(distinct username) as operatorCount, coalesce(sum(case when result = 'FAIL' then 1 else 0 end), 0) as failCount, min(create_time) as firstTime, max(create_time) as lastTime from sys_audit_log where create_time &gt;= #{start} and create_time &lt;= #{end} and target is not null and target &lt;&gt; '' and (#{keyword} is null or module like concat('%', #{keyword}, '%') or target like concat('%', #{keyword}, '%')) group by module, target order by num desc limit #{limit}</select>
+
+    <select id="selectObjectSummary">select module, target, count(*) as num, count(distinct username) as operatorCount, coalesce(sum(case when result = 'FAIL' then 1 else 0 end), 0) as failCount, min(create_time) as firstTime, max(create_time) as lastTime from sys_audit_log where module = #{module} and target = #{target} and create_time &gt;= #{start} and create_time &lt;= #{end} group by module, target</select>
+
+    <select id="selectObjectEvents">select <include refid="LOG_COLUMNS"/> from sys_audit_log where module = #{module} and target = #{target} and create_time &gt;= #{start} and create_time &lt;= #{end} order by id desc limit #{limit}</select>
+
+    <select id="selectObjectRiskRows">select module, target, count(*) as num, count(distinct username) as operatorCount, coalesce(sum(case when result = 'FAIL' then 1 else 0 end), 0) as failCount, coalesce(sum(case when extract(hour from create_time) &lt; #{nightEnd} or extract(hour from create_time) &gt;= #{nightStart} then 1 else 0 end), 0) as nightCount, coalesce(sum(case when module = '用户授权' and result = 'FAIL' then 1 else 0 end), 0) as deniedCount, min(create_time) as firstTime, max(create_time) as lastTime from sys_audit_log where create_time &gt;= #{start} and create_time &lt;= #{end} and target is not null and target &lt;&gt; '' and (#{keyword} is null or module like concat('%', #{keyword}, '%') or target like concat('%', #{keyword}, '%')) group by module, target order by num desc limit #{limit}</select>
+
+    <select id="selectOperatorProfileRows">select username, count(*) as num, coalesce(sum(case when result = 'FAIL' then 1 else 0 end), 0) as failCount, coalesce(sum(case when extract(hour from create_time) &lt; #{nightEnd} or extract(hour from create_time) &gt;= #{nightStart} then 1 else 0 end), 0) as nightCount, coalesce(sum(case when module = '用户授权' and result = 'FAIL' then 1 else 0 end), 0) as deniedCount, count(distinct module) as moduleCount, min(create_time) as firstTime, max(create_time) as lastTime from sys_audit_log where 1 = 1<include refid="FILTER"/> group by username order by num desc limit #{limit}</select>
+
+    <select id="selectOperatorHourRows">select username, extract(hour from create_time) as hour, count(*) as num from sys_audit_log where 1 = 1<include refid="FILTER"/> and username in <foreach collection='usernames' item='name' open='(' separator=',' close=')'>#{name}</foreach> group by username, extract(hour from create_time) order by num desc</select>
+
+    <select id="selectOperatorModuleRows">select username, module, count(*) as num from sys_audit_log where 1 = 1<include refid="FILTER"/> and username in <foreach collection='usernames' item='name' open='(' separator=',' close=')'>#{name}</foreach> group by username, module order by num desc</select>
+
+    <select id="selectUsernameById">select username from sys_user where id = #{id}</select>
+</mapper>

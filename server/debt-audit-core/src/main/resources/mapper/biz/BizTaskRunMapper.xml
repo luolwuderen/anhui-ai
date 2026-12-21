@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizTaskRunMapper">
+    <select id="selectLatest">select id, task_id as taskId, round_no as roundNo, status, engine, workflow_run_id as workflowRunId, error_message as errorMessage, total_count as totalCount, pass_count as passCount, fail_count as failCount, insufficient_count as insufficientCount, start_time as startTime, end_time as endTime, create_time as createTime from biz_task_run where task_id = #{taskId} order by round_no desc limit 1</select>
+
+    <select id="selectMaxRound">select coalesce(max(round_no), 0) from biz_task_run where task_id = #{taskId}</select>
+
+    <select id="selectByTask">select id, task_id as taskId, round_no as roundNo, status, engine, workflow_run_id as workflowRunId, error_message as errorMessage, total_count as totalCount, pass_count as passCount, fail_count as failCount, insufficient_count as insufficientCount, start_time as startTime, end_time as endTime, create_time as createTime from biz_task_run where task_id = #{taskId} order by round_no desc</select>
+</mapper>

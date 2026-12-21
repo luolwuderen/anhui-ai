@@ -1,0 +1,153 @@
+package cn.com.css.integration;
+
+import org.flywaydb.core.Flyway;
+import org.flywaydb.core.api.MigrationInfoService;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledIf;
+
+import java.sql.Connection;
+import java.sql.PreparedStatement;
+import java.sql.ResultSet;
+
+import static org.assertj.core.api.Assertions.assertThat;
+
+/**
+ * 形态 B：迁移幂等回归。
+ *
+ * <p>在全新库 debt_audit_it_idem 上连续触发 Flyway migrate 两次，
+ * 断言第二次无新增迁移、无异常；并断言二期种子数据
+ * （报告模板 logic、report_field/report_block 字典、AI 置信度参数）就位。
+ * 与 debt_audit_it 完全隔离，互不干扰。
+ */
+@EnabledIf("dbAvailable")
+class MigrationIdempotencyTest {
+
+    private static final String DB = "debt_audit_it_idem";
+
+    static boolean dbAvailable() {
+        return AbstractIntegrationTest.dbAvailable();
+    }
+
+    @Test
+    @DisplayName("二期迁移可重复执行：二次 migrate 无新增，且种子数据完整")
+    void shouldApplyMigrationsIdempotentlyWithSeedData() throws Exception {
+        dropAndCreate(DB);
+        try {
+            Flyway flyway = Flyway.configure()
+                    .dataSource(AbstractIntegrationTest.DB_BASE + DB
+                                    + "?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai",
+                            AbstractIntegrationTest.DB_USER, AbstractIntegrationTest.DB_PASSWORD)
+                    .locations("classpath:db/migration")
+                    .load();
+
+            // 第一次：全量迁移到最新版本
+            flyway.migrate();
+            MigrationInfoService afterFirst = flyway.info();
+            assertThat(afterFirst.pending()).as("首次迁移后不应存在 pending 迁移").isEmpty();
+            int appliedAfterFirst = afterFirst.applied().length;
+            assertThat(appliedAfterFirst).as("至少迁移到 V92").isGreaterThanOrEqualTo(92);
+
+            // 第二次：幂等，不应新增也不应抛异常
+            flyway.migrate();
+            MigrationInfoService afterSecond = flyway.info();
+            assertThat(afterSecond.applied().length)
+                    .as("二次 migrate 不应新增迁移记录").isEqualTo(appliedAfterFirst);
+            assertThat(afterSecond.pending()).as("二次 migrate 后仍无 pending").isEmpty();
+
+            // 二期种子数据断言
+            try (Connection c = AbstractIntegrationTest.newConnection(DB)) {
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_report_template"))
+                        .as("报告模板种子数").isEqualTo(2);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_report_template "
+                                + "WHERE JSON_LENGTH(JSON_EXTRACT(config_json,'$.logic')) = 4"))
+                        .as("两个模板均含 4 条默认 logic 规则").isEqualTo(2);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_dict_item WHERE type_code='report_field'"))
+                        .as("report_field 字典项").isEqualTo(13);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_dict_item WHERE type_code='report_block'"))
+                        .as("report_block 字典项").isEqualTo(6);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_dict_item "
+                                + "WHERE type_code='task_review_result' AND status=1"))
+                        .as("人工复核整体结论字典项").isEqualTo(3);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_param WHERE param_key LIKE 'ai.confidence.%'"))
+                        .as("AI 置信度参数（5 项阈值 + 3 项策略权重）").isEqualTo(8);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_indicator "
+                                + "WHERE prompt_extract LIKE '%以 JSON 输出%'"))
+                        .as("旧中文 JSON 提示词应全部修正").isZero();
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_indicator WHERE extract_mode='LLM' "
+                                + "AND prompt_extract LIKE '%未取到时留空，不得编造。%'"))
+                        .as("指标级提示词不再重复定义 JSON 契约").isGreaterThan(0);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_param WHERE param_key LIKE 'resource.queue.%'"))
+                        .as("资源队列参数").isEqualTo(8);
+
+                // 租户隔离（V61）：默认租户就位，业务表带 tenant_id，唯一键含租户前缀
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_tenant WHERE id = 1 AND tenant_code = 'DEFAULT'"))
+                        .as("默认租户").isEqualTo(1);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM information_schema.COLUMNS "
+                                + "WHERE TABLE_SCHEMA = DATABASE() AND COLUMN_NAME = 'tenant_id'"))
+                        .as("租户列覆盖业务表与参数字典表").isGreaterThanOrEqualTo(64);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM information_schema.STATISTICS "
+                                + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = 'biz_project' "
+                                + "AND INDEX_NAME = 'uk_project_code' AND COLUMN_NAME = 'tenant_id' "
+                                + "AND SEQ_IN_INDEX = 1"))
+                        .as("项目编码唯一键带租户前缀").isEqualTo(1);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_menu WHERE perm LIKE 'system:tenant:%'"))
+                        .as("租户管理权限点").isEqualTo(4);
+
+                // AI 服务配置（V69）：三类服务种子、页面与按钮权限
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_ai_service"))
+                        .as("AI 服务配置种子数").isEqualTo(3);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_menu WHERE id IN (97, 9701)"))
+                        .as("AI 服务配置菜单与按钮").isEqualTo(2);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_role_menu WHERE menu_id IN (97, 9701)"))
+                        .as("AI 服务配置角色授权").isEqualTo(5);
+
+                // 开放接口（V62）：三张表、四个参数与四个权限点就位
+                assertThat(scalar(c, "SELECT COUNT(*) FROM information_schema.TABLES "
+                                + "WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN "
+                                + "('sys_open_app','sys_open_api_log','sys_open_idempotent')"))
+                        .as("开放接口三张表").isEqualTo(3);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_param WHERE param_key LIKE 'open.api.%'"))
+                        .as("开放接口参数").isEqualTo(4);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_menu WHERE perm LIKE 'system:openapp:%'"))
+                        .as("开放应用权限点").isEqualTo(4);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_role_menu WHERE menu_id BETWEEN 5020 AND 5023"))
+                        .as("开放应用菜单授予系统管理员").isEqualTo(4);
+
+                // 遗留菜单清理（V63）：被新分组取代的旧菜单不再出现在侧边栏
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_menu WHERE id IN (20,21,22,23,24,25) "
+                                + "AND (visible = 1 OR status = 1)"))
+                        .as("遗留指标库 / 规则库 / 债务知识库菜单应全部隐藏").isZero();
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_menu WHERE type = 'C' "
+                                + "AND status = 1 AND visible = 1 "
+                                + "AND path IN ('/indicator/list','/rule/list','/knowledge/list')"))
+                        .as("指向已不存在视图的菜单不可见").isZero();
+            }
+        } finally {
+            dropIfExists(DB);
+        }
+    }
+
+    private static int scalar(Connection c, String sql) throws Exception {
+        try (PreparedStatement ps = c.prepareStatement(sql); ResultSet rs = ps.executeQuery()) {
+            return rs.next() ? rs.getInt(1) : 0;
+        }
+    }
+
+    private static void dropAndCreate(String db) throws Exception {
+        try (Connection c = AbstractIntegrationTest.newConnection("");
+             var st = c.createStatement()) {
+            st.execute("DROP DATABASE IF EXISTS " + db);
+            st.execute("CREATE DATABASE " + db + " DEFAULT CHARACTER SET utf8mb4 COLLATE utf8mb4_general_ci");
+        }
+    }
+
+    private static void dropIfExists(String db) {
+        try (Connection c = AbstractIntegrationTest.newConnection("");
+             var st = c.createStatement()) {
+            st.execute("DROP DATABASE IF EXISTS " + db);
+        } catch (Exception ignored) {
+            // 清理失败不影响测试结果
+        }
+    }
+}

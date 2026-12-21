@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizPilotBatchMapper">
+    <select id="selectPilotPage" resultType="cn.com.css.biz.dto.PilotBatchVO">select b.id, b.batch_no as batchNo, b.name, b.batch_name as batchName, b.task_id as taskId, b.task_name as taskName, b.run_id as runId, r.round_no as roundNo, b.status, b.project_count as projectCount, b.pass_count as passCount, b.fail_count as failCount, b.insufficient_count as insufficientCount, b.avg_duration as avgDuration, b.p95_duration as p95Duration, b.max_duration as maxDuration, b.throughput, b.sample_count as sampleCount, b.consistent_count as consistentCount, b.consistency_rate as consistencyRate, b.operator, b.start_time as startTime, b.end_time as endTime, b.remark, b.create_time as createTime from biz_pilot_batch b join biz_task t on t.id = b.task_id left join biz_task_run r on r.id = b.run_id where 1 = 1 <if test="keyword != null and keyword != ''"> and (b.name like concat('%', #{keyword}, '%') or b.batch_no like concat('%', #{keyword}, '%') or b.task_name like concat('%', #{keyword}, '%'))</if><if test="status != null and status != ''"> and b.status = #{status}</if> order by b.id desc</select>
+
+    <select id="selectPilotStats">select count(*) as total, coalesce(sum(case when b.status = 'DRAFT' then 1 else 0 end), 0) as draft, coalesce(sum(case when b.status = 'RUNNING' then 1 else 0 end), 0) as running, coalesce(sum(case when b.status = 'COMPLETED' then 1 else 0 end), 0) as completed, coalesce(sum(b.project_count), 0) as projectTotal, coalesce(sum(b.sample_count), 0) as sampleTotal, round(avg(b.consistency_rate), 2) as avgConsistency, round(avg(b.avg_duration), 1) as avgDuration, round(avg(b.p95_duration), 0) as avgP95 from biz_pilot_batch b join biz_task t on t.id = b.task_id</select>
+
+    <select id="countByNo">select count(*) from biz_pilot_batch where batch_no = #{batchNo}</select>
+
+    <select id="countByNoPrefix">select count(*) from biz_pilot_batch where batch_no like concat(#{prefix}, '%')</select>
+</mapper>

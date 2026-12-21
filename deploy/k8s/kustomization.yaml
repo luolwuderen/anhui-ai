@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+# 一键渲染 / 部署：kubectl apply -k deploy/k8s
+# Ingress 依赖集群 Ingress Controller，默认不纳入；需要时单独 apply ingress.yaml
+# NetworkPolicy 依赖 CNI 与现场节点/Dify 网段，启用前先读 networkpolicy.yaml 头部说明并改网段，
+# 确认后执行 kubectl apply -f deploy/k8s/networkpolicy.yaml（避免探针被默认拒绝）。
+resources:
+  - namespace.yaml
+  - configmap.yaml
+  - secret.yaml
+  - mysql.yaml
+  - backend.yaml
+  - web.yaml

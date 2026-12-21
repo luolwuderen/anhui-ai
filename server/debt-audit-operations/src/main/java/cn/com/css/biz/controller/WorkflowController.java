@@ -1,0 +1,209 @@
+package cn.com.css.biz.controller;
+
+import cn.com.css.biz.dto.WorkflowDebugNodeRequest;
+import cn.com.css.biz.dto.WorkflowDebugResumeRequest;
+import cn.com.css.biz.dto.WorkflowDebugRunRequest;
+import cn.com.css.biz.dto.WorkflowModeRequest;
+import cn.com.css.biz.dto.WorkflowNodeLogVO;
+import cn.com.css.biz.dto.WorkflowNodeSpecVO;
+import cn.com.css.biz.dto.WorkflowRunRequest;
+import cn.com.css.biz.dto.WorkflowRunVO;
+import cn.com.css.biz.dto.WorkflowSaveRequest;
+import cn.com.css.biz.dto.WorkflowStepDetailVO;
+import cn.com.css.biz.dto.WorkflowStepSaveRequest;
+import cn.com.css.biz.dto.WorkflowVO;
+import cn.com.css.biz.dto.WorkflowVersionVO;
+import cn.com.css.biz.service.WorkflowDesignService;
+import cn.com.css.biz.service.WorkflowService;
+import cn.com.css.biz.workflow.dsl.WorkflowValidation;
+import cn.com.css.biz.workflow.engine.NodeDebugResult;
+import cn.com.css.common.api.Result;
+import cn.com.css.system.audit.annotation.AuditLog;
+import lombok.RequiredArgsConstructor;
+import org.springframework.security.access.prepost.PreAuthorize;
+import org.springframework.web.bind.annotation.GetMapping;
+import org.springframework.web.bind.annotation.PathVariable;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
+import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import java.util.List;
+
+/**
+ * 工作流编排：DSL 校验、保存、启用/停用与试运行。
+ */
+@RestController
+@RequestMapping("/api/workflows")
+@RequiredArgsConstructor
+public class WorkflowController {
+
+    private final WorkflowService workflowService;
+    private final WorkflowDesignService designService;
+
+    @GetMapping
+    @PreAuthorize("hasAuthority('workflow:design')")
+    public Result<List<WorkflowVO>> list() {
+        return Result.ok(workflowService.list());
+    }
+
+    /** 节点目录：步骤编排的节点面板数据来源。 */
+    @GetMapping("/nodes")
+    @PreAuthorize("hasAuthority('workflow:design')")
+    public Result<List<WorkflowNodeSpecVO>> nodeCatalog() {
+        return Result.ok(designService.nodeCatalog());
+    }
+
+    @GetMapping("/{id}/steps")
+    @PreAuthorize("hasAuthority('workflow:design')")
+    public Result<WorkflowStepDetailVO> steps(@PathVariable Long id) {
+        return Result.ok(designService.steps(id));
+    }
+
+    /** 由当前图形定义生成步骤草案，不落库；返回忽略的节点等提示。 */
+    @GetMapping("/{id}/steps/convert")
+    @PreAuthorize("hasAuthority('workflow:design')")
+    public Result<WorkflowStepDetailVO> convertSteps(@PathVariable Long id) {
+        return Result.ok(designService.convert(id));
+    }
+
+    @PutMapping("/{id}/steps")
+    @AuditLog(module = "工作流编排", action = "保存步骤编排")
+    @PreAuthorize("hasAuthority('workflow:save')")
+    public Result<WorkflowStepDetailVO> saveSteps(@PathVariable Long id,
+                                                  @RequestBody WorkflowStepSaveRequest request) {
+        return Result.ok(designService.saveSteps(id, request));
+    }
+
+    @PutMapping("/{id}/mode")
+    @AuditLog(module = "工作流编排", action = "切换编排模式")
+    @PreAuthorize("hasAuthority('workflow:save')")
+    public Result<WorkflowVO> switchMode(@PathVariable Long id, @RequestBody WorkflowModeRequest request) {
+        return Result.ok(designService.switchMode(id, request == null ? null : request.getMode()));
+    }
+
+    @GetMapping("/{id}/versions")
+    @PreAuthorize("hasAuthority('workflow:design')")
+    public Result<List<WorkflowVersionVO>> versions(@PathVariable Long id) {
+        return Result.ok(designService.versions(id));
+    }
+
+    @PostMapping("/{id}/rollback/{versionNo}")
+    @AuditLog(module = "工作流编排", action = "回滚流程版本")
+    @PreAuthorize("hasAuthority('workflow:publish')")
+    public Result<WorkflowVO> rollback(@PathVariable Long id, @PathVariable Integer versionNo) {
+        return Result.ok(designService.rollback(id, versionNo));
+    }
+
+    /** 节点执行轨迹：按运行编号返回逐步骤状态、输入输出摘要与耗时。 */
+    @GetMapping("/runs/{runId}/node-logs")
+    @PreAuthorize("hasAuthority('workflow:run')")
+    public Result<List<WorkflowNodeLogVO>> nodeLogs(@PathVariable Long runId) {
+        return Result.ok(designService.nodeLogs(runId));
+    }
+
+    @GetMapping("/{id}")
+    @PreAuthorize("hasAuthority('workflow:design')")
+    public Result<WorkflowVO> detail(@PathVariable Long id) {
+        return Result.ok(workflowService.detail(id));
+    }
+
+    @PostMapping("/validate")
+    @PreAuthorize("hasAuthority('workflow:design')")
+    public Result<WorkflowValidation> validate(@RequestBody WorkflowSaveRequest request) {
+        return Result.ok(workflowService.validate(null, request));
+    }
+
+    @GetMapping("/{id}/validate")
+    @PreAuthorize("hasAuthority('workflow:design')")
+    public Result<WorkflowValidation> validateSaved(@PathVariable Long id) {
+        return Result.ok(workflowService.validate(id, null));
+    }
+
+    @PostMapping
+    @AuditLog(module = "工作流编排", action = "新建流程")
+    @PreAuthorize("hasAuthority('workflow:save')")
+    public Result<WorkflowVO> create(@RequestBody WorkflowSaveRequest request) {
+        return Result.ok(workflowService.create(request));
+    }
+
+    @PutMapping("/{id}")
+    @AuditLog(module = "工作流编排", action = "保存流程")
+    @PreAuthorize("hasAuthority('workflow:save')")
+    public Result<WorkflowVO> save(@PathVariable Long id, @RequestBody WorkflowSaveRequest request) {
+        return Result.ok(workflowService.save(id, request));
+    }
+
+    @PostMapping("/{id}/publish")
+    @AuditLog(module = "工作流编排", action = "启用流程")
+    @PreAuthorize("hasAuthority('workflow:publish')")
+    public Result<WorkflowVO> publish(@PathVariable Long id) {
+        return Result.ok(workflowService.publish(id));
+    }
+
+    @PostMapping("/{id}/disable")
+    @AuditLog(module = "工作流编排", action = "停用流程")
+    @PreAuthorize("hasAuthority('workflow:publish')")
+    public Result<WorkflowVO> disable(@PathVariable Long id) {
+        return Result.ok(workflowService.disable(id));
+    }
+
+    @PostMapping("/{id}/run")
+    @AuditLog(module = "工作流编排", action = "试运行流程")
+    @PreAuthorize("hasAuthority('workflow:run')")
+    public Result<WorkflowRunVO> run(@PathVariable Long id, @RequestBody(required = false) WorkflowRunRequest request) {
+        return Result.ok(workflowService.run(id, request));
+    }
+
+    @PostMapping("/{id}/run/async")
+    @AuditLog(module = "工作流编排", action = "异步试运行流程")
+    @PreAuthorize("hasAuthority('workflow:run')")
+    public Result<WorkflowRunVO> runAsync(@PathVariable Long id,
+                                          @RequestBody(required = false) WorkflowRunRequest request) {
+        return Result.ok(workflowService.submitRun(id, request));
+    }
+
+    @GetMapping("/runs/{runId}")
+    @PreAuthorize("hasAuthority('workflow:run')")
+    public Result<WorkflowRunVO> runDetail(@PathVariable Long runId) {
+        return Result.ok(workflowService.getRun(runId));
+    }
+
+    @PostMapping("/runs/{runId}/cancel")
+    @AuditLog(module = "工作流编排", action = "取消流程执行")
+    @PreAuthorize("hasAuthority('workflow:run')")
+    public Result<WorkflowRunVO> cancelRun(@PathVariable Long runId) {
+        return Result.ok(workflowService.cancelRun(runId));
+    }
+
+    @GetMapping("/{id}/runs")
+    @PreAuthorize("hasAuthority('workflow:design')")
+    public Result<List<WorkflowRunVO>> runs(@PathVariable Long id) {
+        return Result.ok(workflowService.runs(id));
+    }
+
+    @PostMapping("/{id}/debug/node")
+    @AuditLog(module = "工作流调试", action = "单节点调试")
+    @PreAuthorize("hasAuthority('workflow:run')")
+    public Result<NodeDebugResult> debugNode(@PathVariable Long id,
+                                             @RequestBody WorkflowDebugNodeRequest request) {
+        return Result.ok(workflowService.debugNode(id, request));
+    }
+
+    @PostMapping("/{id}/debug/run")
+    @AuditLog(module = "工作流调试", action = "断点调试")
+    @PreAuthorize("hasAuthority('workflow:run')")
+    public Result<WorkflowRunVO> debugRun(@PathVariable Long id,
+                                          @RequestBody(required = false) WorkflowDebugRunRequest request) {
+        return Result.ok(workflowService.debugRun(id, request));
+    }
+
+    @PostMapping("/{id}/debug/resume")
+    @AuditLog(module = "工作流调试", action = "继续调试")
+    @PreAuthorize("hasAuthority('workflow:run')")
+    public Result<WorkflowRunVO> debugResume(@PathVariable Long id,
+                                             @RequestBody WorkflowDebugResumeRequest request) {
+        return Result.ok(workflowService.debugResume(id, request));
+    }
+}

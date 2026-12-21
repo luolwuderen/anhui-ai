@@ -1,0 +1,15 @@
+services:
+  parse-service:
+    build: .
+    image: debt-audit-parse-service:latest
+    container_name: debt-audit-parse
+    env_file:
+      - .env
+    ports:
+      - "9100:9100"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:9100/health', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

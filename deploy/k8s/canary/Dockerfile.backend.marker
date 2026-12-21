@@ -1,0 +1,9 @@
+# 灰度演练用后端标记镜像：以已交付的 1.0.0 运行镜像为基础，仅追加 /app/VERSION 版本标记，业务代码与启动方式完全不变。
+# 用途：在灰度/回滚演练中通过 /app/VERSION 与镜像 tag 区分新旧版本，避免为演练改动业务代码。
+ARG BASE_IMAGE=debt-audit-backend:1.0.0
+FROM ${BASE_IMAGE}
+
+ARG APP_VERSION=drill
+USER root
+RUN echo "${APP_VERSION}" > /app/VERSION && chown 10001:10001 /app/VERSION
+USER 10001

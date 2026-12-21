@@ -1,0 +1,45 @@
+# 构建产物与依赖
+target/
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# IDE / 系统文件
+.idea/
+.vscode/
+*.iml
+.DS_Store
+
+# 日志
+logs/
+*.log
+
+# 本地环境变量与密钥（仅提交 .example 模板）
+.env
+.env.*
+!.env.example
+.credentials*
+*.credentials.env
+*.pem
+*.key
+*.p12
+*.jks
+
+# 运行期上传文件、印章、插件包与数据目录
+server/data/
+server/debt-audit-server/data/
+**/data/uploads/
+**/data/plugins/
+
+# Dify 本地运行卷（含数据库与生成的私钥，不提交）
+third-party/dify/docker/volumes/
+
+# 本地 Agent / 截图目录
+.trae/
+.screenshots/
+
+# 根目录测试生成的报告与结果文件
+/合肥*.pdf
+/合肥*.json
+/合肥*.md

@@ -1,0 +1,21 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: debt-audit-config
+  namespace: debt-audit
+  labels:
+    app.kubernetes.io/part-of: debt-audit
+data:
+  TZ: Asia/Shanghai
+  SPRING_PROFILES_ACTIVE: prod
+  # 集群内数据库地址；生产按实际中间件地址调整
+  SPRING_DATASOURCE_URL: "jdbc:mysql://mysql:3306/debt_audit?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true"
+  SPRING_DATASOURCE_USERNAME: root
+  JAVA_OPTS: "-XX:MaxRAMPercentage=70 -Duser.timezone=Asia/Shanghai -Dfile.encoding=UTF-8"
+  # 未接入外部能力时保持为空，应用走本地规则兜底并明确标注
+  APP_AI_BASE_URL: ""
+  APP_PARSE_BASE_URL: ""
+  APP_REPORT_SIGN_URL: ""
+  # Dify 工具接口 /api/dify/tools/** 按来源 IP 的固定窗口限流（次/分钟，0=关闭）。
+  # 当前后端 replicas=1，计数为实例内存态；扩多副本前需改为 Redis/网关级限流。
+  DIFY_TOOL_RATE_LIMIT_PER_MINUTE: "600"

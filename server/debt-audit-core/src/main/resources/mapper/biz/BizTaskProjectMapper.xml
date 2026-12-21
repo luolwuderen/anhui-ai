@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizTaskProjectMapper">
+    <insert id="insertBatch">insert into biz_task_project (task_id, project_id) values <foreach collection='projectIds' item='pid' separator=','>(#{taskId}, #{pid})</foreach></insert>
+
+    <delete id="deleteByTaskId">delete from biz_task_project where task_id = #{taskId}</delete>
+
+    <select id="selectProjectIds">select project_id from biz_task_project where task_id = #{taskId} order by project_id asc</select>
+
+    <select id="selectBoundProjectIds">select distinct project_id from biz_task_project where project_id in <foreach collection='ids' item='id' open='(' separator=',' close=')'>#{id}</foreach></select>
+</mapper>

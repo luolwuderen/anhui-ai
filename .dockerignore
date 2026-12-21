@@ -1,0 +1,14 @@
+.git
+.gitignore
+.idea
+.vscode
+.trae
+**/node_modules
+**/target
+!server/debt-audit-server/target
+!server/debt-audit-server/target/debt-audit-server-1.0.0-SNAPSHOT.jar
+**/dist
+!web/dist
+web/coverage
+docs
+*.log

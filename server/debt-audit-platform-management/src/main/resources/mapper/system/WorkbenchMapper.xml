@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.system.mapper.WorkbenchMapper">
+    <select id="ping">select 1</select>
+
+    <select id="countUsers">select count(*) from sys_user</select>
+
+    <select id="countUsersByStatus">select count(*) from sys_user where status = #{status}</select>
+
+    <select id="countProtectedUsers">select count(*) from sys_user where protected_flag = 1</select>
+
+    <select id="countDepts">select count(*) from sys_dept</select>
+
+    <select id="countActiveDepts">select count(*) from sys_dept where status = 1</select>
+
+    <select id="countRoles">select count(*) from sys_role</select>
+
+    <select id="countEnabledRoles">select count(*) from sys_role where status = 1</select>
+
+    <select id="countPasswordExpired">select count(*) from sys_user_security s join sys_user u on u.id = s.user_id where u.status = 1 and s.password_update_time is not null and s.password_update_time &lt; date_sub(now(), interval #{days} day)</select>
+
+    <select id="countLockedUsers">select count(*) from sys_user_security where lock_until is not null and lock_until &gt; now()</select>
+
+    <select id="countLoginSuccessSince">select count(*) from sys_login_log where success = 1 and create_time &gt;= #{since}</select>
+
+    <select id="countLoginFailSince">select count(*) from sys_login_log where success = 0 and create_time &gt;= #{since}</select>
+
+    <select id="countAuditSince">select count(*) from sys_audit_log where create_time &gt;= #{since}</select>
+
+    <select id="countAuditResultSince">select count(*) from sys_audit_log where result = #{result} and create_time &gt;= #{since}</select>
+
+    <select id="countAuditModulesSince">select count(distinct module) from sys_audit_log where create_time &gt;= #{since}</select>
+
+    <select id="countAuditExportSince">select count(*) from sys_audit_log where create_time &gt;= #{since} and action like '%导出%'</select>
+
+    <select id="countAuditFailByModuleSince">select count(*) from sys_audit_log where module = #{module} and result = 'FAIL' and create_time &gt;= #{since}</select>
+
+    <select id="countGrantsSince">select count(*) from sys_grant_log where create_time &gt;= #{since}</select>
+
+    <select id="selectAuditDaily">select cast(create_time as date) as day, count(*) as num from sys_audit_log where create_time &gt;= #{since} group by cast(create_time as date)</select>
+
+    <select id="selectAuditDailyWithFail">select cast(create_time as date) as day, count(*) as num, sum(case when result = 'FAIL' then 1 else 0 end) as extra from sys_audit_log where create_time &gt;= #{since} group by cast(create_time as date)</select>
+
+    <select id="selectLoginDaily">select cast(create_time as date) as day, sum(case when success = 1 then 1 else 0 end) as num, sum(case when success = 0 then 1 else 0 end) as extra from sys_login_log where create_time &gt;= #{since} group by cast(create_time as date)</select>
+
+    <select id="selectGrantDaily">select cast(create_time as date) as day, count(*) as num from sys_grant_log where create_time &gt;= #{since} group by cast(create_time as date)</select>
+
+    <select id="selectRoleDistribution">select r.name as name, count(ur.user_id) as num from sys_role r left join sys_user_role ur on ur.role_id = r.id group by r.id, r.name order by num desc</select>
+
+    <select id="selectScopeDistribution">select r.data_scope as name, count(ur.user_id) as num from sys_role r join sys_user_role ur on ur.role_id = r.id group by r.data_scope order by num desc</select>
+
+    <select id="selectModuleStats">select module as name, count(*) as num from sys_audit_log where create_time &gt;= #{since} group by module order by num desc limit #{limit}</select>
+
+    <select id="selectOperatorTop">select username as name, count(*) as num from sys_audit_log where create_time &gt;= #{since} group by username order by num desc limit #{limit}</select>
+
+    <select id="selectRecentAuditEvents">select create_time as createTime, username as operator, module, concat(concat(action, ' · '), coalesce(target, '')) as content, result from sys_audit_log order by id desc limit #{limit}</select>
+
+    <select id="selectRecentGrantEvents">select create_time as createTime, username as operator, module, concat(concat(action, ' · '), coalesce(target, '')) as content, result from sys_audit_log where module in ('用户授权', '角色管理', '安全策略', '菜单管理') order by id desc limit #{limit}</select>
+
+    <select id="selectRecentSystemEvents">select create_time as createTime, username as operator, module, concat(concat(action, ' · '), coalesce(target, '')) as content, result from sys_audit_log where module in ('用户管理', '参数配置', '数据字典', '认证与会话', '插件下载') order by id desc limit #{limit}</select>
+</mapper>

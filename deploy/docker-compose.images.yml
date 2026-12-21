@@ -1,0 +1,91 @@
+# T11-07 信创（麒麟 / 统信 + 鲲鹏 / 飞腾）镜像编排
+# 用法：docker compose -f deploy/docker-compose.images.yml up -d
+# 信创基础镜像通过环境变量覆盖，例如：
+#   BASE_IMAGE=harbor.local/kylin/jdk:21-arm64 RUNTIME_IMAGE=harbor.local/kylin/nginx:1.27 \
+#   PLATFORMS=linux/arm64 deploy/images/build-images.sh
+# 生产必须提供以下密钥环境变量（缺失将拒绝启动，避免回落到配置文件默认值）：
+#   APP_JWT_SECRET、APP_SECURITY_SM4_KEY（16 字节）、APP_SECURITY_SM4_IV（16 字节）、APP_SECURITY_SIGN_SECRET
+#   生成示例：openssl rand -hex 32 / openssl rand -hex 16
+name: debt-audit
+
+services:
+  mysql:
+    image: ${MYSQL_IMAGE:-mysql:8.0}
+    container_name: debt-audit-xc-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: "${MYSQL_ROOT_PASSWORD:-123456}"
+      MYSQL_DATABASE: debt_audit
+      TZ: Asia/Shanghai
+    command:
+      - --character-set-server=utf8mb4
+      - --collation-server=utf8mb4_unicode_ci
+      - --default-time-zone=+08:00
+    ports:
+      - "${MYSQL_PORT:-13306}:3306"
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-p123456"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 30s
+
+  backend:
+    image: ${REGISTRY_PREFIX:-}debt-audit-backend:${APP_VERSION:-1.0.0}
+    container_name: debt-audit-xc-backend
+    build:
+      context: ..
+      dockerfile: deploy/images/Dockerfile.backend
+      args:
+        BASE_IMAGE: ${BASE_IMAGE:-eclipse-temurin:21-jre}
+        INSTALL_FONTS: ${INSTALL_FONTS:-true}
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/debt_audit?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: "${MYSQL_ROOT_PASSWORD:-123456}"
+      APP_JWT_SECRET: "${APP_JWT_SECRET:?请配置 APP_JWT_SECRET（建议 openssl rand -hex 32）}"
+      APP_SECURITY_SM4_KEY: "${APP_SECURITY_SM4_KEY:?请配置 APP_SECURITY_SM4_KEY（16 字节，openssl rand -hex 16）}"
+      APP_SECURITY_SM4_IV: "${APP_SECURITY_SM4_IV:?请配置 APP_SECURITY_SM4_IV（16 字节，openssl rand -hex 16）}"
+      APP_SECURITY_SIGN_SECRET: "${APP_SECURITY_SIGN_SECRET:?请配置 APP_SECURITY_SIGN_SECRET（建议 openssl rand -hex 32）}"
+      TZ: Asia/Shanghai
+      JAVA_OPTS: "${JAVA_OPTS:--XX:MaxRAMPercentage=70 -Duser.timezone=Asia/Shanghai -Dfile.encoding=UTF-8}"
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
+    volumes:
+      - app-data:/app/data
+    restart: on-failure:5
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:8080/api/auth/login-config | grep -q '\"code\"'"]
+      interval: 5s
+      timeout: 5s
+      retries: 24
+      start_period: 40s
+    depends_on:
+      mysql:
+        condition: service_healthy
+
+  web:
+    image: ${REGISTRY_PREFIX:-}debt-audit-web:${APP_VERSION:-1.0.0}
+    container_name: debt-audit-xc-web
+    build:
+      context: ..
+      dockerfile: ${WEB_DOCKERFILE:-deploy/images/Dockerfile.web}
+      args:
+        BUILD_IMAGE: ${BUILD_IMAGE:-node:20-alpine}
+        RUNTIME_IMAGE: ${RUNTIME_IMAGE:-nginx:1.27-alpine}
+    ports:
+      - "${WEB_PORT:-8081}:80"
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1/ | grep -q 'id=\"app\"'"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
+      start_period: 10s
+    depends_on:
+      - backend
+
+volumes:
+  mysql-data:
+  app-data:

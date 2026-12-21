@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizSyncLockMapper">
+    <insert id="acquire">
+        insert into biz_sync_lock (biz_type, locked_at, locked_by)
+        values (#{bizType}, #{now}, #{owner})
+        on duplicate key update
+            locked_by = if(locked_at is null or locked_at &lt; #{expireBefore}, #{owner}, locked_by),
+            locked_at = if(locked_at is null or locked_at &lt; #{expireBefore}, #{now}, locked_at)
+    </insert>
+
+    <update id="release">
+        update biz_sync_lock set locked_at = null, locked_by = null
+        where biz_type = #{bizType} and locked_by = #{owner}
+    </update>
+</mapper>

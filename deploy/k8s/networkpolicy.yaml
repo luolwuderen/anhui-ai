@@ -1,0 +1,62 @@
+# 生产加固（可选，需集群 CNI 支持 NetworkPolicy，如 Calico/Cilium）：
+# 限制 backend Pod 8080 入站来源，仅允许：
+#   1) 同命名空间前端 web（Nginx 反代 /api）；
+#   2) 集群内 Dify 命名空间（命名空间名按现场修改，默认 dify）。
+#
+# 重要：
+#   - NetworkPolicy 选中 backend 后即成为其入站白名单（未匹配来源一律拒绝）。
+#     kubelet 存活/就绪/启动探针由节点 IP 发起，多数 CNI 下需要额外放行「节点网段」，
+#     否则 Pod 会因探针超时被重启。启用前请在下方 node-cidr 段改成真实节点/节点池网段
+#     （可 kubectl get nodes -o wide 查看 INTERNAL-IP；多个网段可并列多个 ipBlock）。
+#   - 若 Dify 与本系统不在同一 K8s 集群（如当前 docker-compose/宿主机部署），
+#     需在 external-dify-cidr 段放行 Dify 所在主机/出口 NAT IP（建议 /32 或小网段）。
+#   - 本文件依赖现场网络拓扑，默认不纳入 kustomization；确认并修改网段后执行：
+#       kubectl apply -f deploy/k8s/networkpolicy.yaml
+#     回滚：kubectl delete -f deploy/k8s/networkpolicy.yaml
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: backend-ingress
+  namespace: debt-audit
+  labels:
+    app.kubernetes.io/part-of: debt-audit
+spec:
+  podSelector:
+    matchLabels:
+      app: backend
+  policyTypes:
+    - Ingress
+  ingress:
+    # 1) 前端 Nginx：浏览器 /api 请求由 web Pod 反代到 backend:8080
+    - ports:
+        - protocol: TCP
+          port: 8080
+      from:
+        - podSelector:
+            matchLabels:
+              app: web
+    # 2) 集群内 Dify：按命名空间放行（kubernetes.io/metadata.name 由系统自动打标）
+    #    若 Dify Pod 有更精确标签，可在同一 list item 内追加 podSelector 做 AND 收敛。
+    - ports:
+        - protocol: TCP
+          port: 8080
+      from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: dify
+    # 3) kubelet 探针节点网段（必改：把 10.0.0.0/8 换成现场节点 CIDR）。
+    #    如集群节点为 172.18.0.0/16，应改为该网段；云厂商可按节点池/安全组网段填写。
+    - ports:
+        - protocol: TCP
+          port: 8080
+      from:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+    # 4) 集群外 / 宿主机部署的 Dify（按需改成 Dify 主机或出口 IP，建议最小掩码）。
+    #    下例为保留地址占位，不会匹配真实公网来源；启用前替换为实际地址并按需增删。
+    - ports:
+        - protocol: TCP
+          port: 8080
+      from:
+        - ipBlock:
+            cidr: 192.0.2.10/32

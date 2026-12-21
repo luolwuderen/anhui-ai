@@ -1,0 +1,59 @@
+# 覆盖 third-party/dify/docker/docker-compose.yaml 中的官方镜像引用。
+# 作用：把 api / worker / web 等服务的 image 指向本工程源码构建的镜像，并声明 build 段，
+#       使 `docker compose up` 在没有本地镜像时也由 third-party/dify 源码构建，而非拉取 langgenius/*。
+# 用法：
+#   bash deploy/dify/build-dify.sh          # 显式构建（推荐，便于单独排错）
+#   bash deploy/dify/start-dify.sh --build  # 启动前先构建再 up
+# 说明：只改镜像来源，不改动官方 compose 本体；不启用 knowledge-fs / external-agents 等 profile，
+#       因此这些可选 worker 只做镜像名对齐，不会被默认拉起。
+
+x-dify-api-image: &dify-api-image
+  image: ${DIFY_API_IMAGE:-debt-audit/dify-api:1.21.0}
+  build:
+    # 相对官方 compose 文件所在目录 third-party/dify/docker 解析
+    context: ../../../third-party/dify
+    dockerfile: api/Dockerfile
+    args:
+      APT_MIRROR: ${DIFY_BUILD_APT_MIRROR:-mirrors.aliyun.com}
+      UV_DEFAULT_INDEX: ${DIFY_BUILD_UV_INDEX:-https://mirrors.aliyun.com/pypi/simple}
+
+services:
+  api:
+    <<: *dify-api-image
+
+  api_websocket:
+    <<: *dify-api-image
+
+  worker:
+    <<: *dify-api-image
+
+  worker_beat:
+    <<: *dify-api-image
+
+  worker_external_agents:
+    <<: *dify-api-image
+
+  worker_knowledge_fs_upgrade:
+    <<: *dify-api-image
+
+  web:
+    image: ${DIFY_WEB_IMAGE:-debt-audit/dify-web:1.21.0}
+    build:
+      context: ../../../third-party/dify
+      dockerfile: web/Dockerfile
+      args:
+        NPM_REGISTRY: ${DIFY_BUILD_NPM_REGISTRY:-https://registry.npmmirror.com}
+        NEXT_PUBLIC_BASE_PATH: ${DIFY_WEB_BASE_PATH:-}
+
+  # 子路径部署（文档 11.3）：用 start-dify.sh 生成的模板覆盖官方模板，
+  # 模板内容 = 官方 default.conf.template 注入 /dify 路由片段，不改动 third-party 源文件。
+  # 注：compose 的相对路径按项目目录（third-party/dify/docker）解析，故用 ../../../ 回到工程根
+  nginx:
+    volumes:
+      - ../../../deploy/dify/nginx/default.conf.template:/etc/nginx/conf.d/default.conf.template:ro
+
+  # 工作流 HTTP 节点要回调本系统后端：在官方 squid 模板里插入 host.docker.internal 白名单，
+  # 否则私网地址会被 SSRF 保护直接 403（模板由 start-dify.sh 生成）
+  ssrf_proxy:
+    volumes:
+      - ../../../deploy/dify/ssrf/squid.conf.template:/etc/squid/squid.conf.template:ro

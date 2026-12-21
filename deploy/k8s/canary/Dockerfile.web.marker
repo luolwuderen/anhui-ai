@@ -1,0 +1,7 @@
+# 灰度演练用前端标记镜像：以已交付的 1.0.0 运行镜像为基础，仅在静态目录追加 version.txt，业务资源不变。
+# 用途：经 Service 反复请求 /version.txt，统计新旧版本实际承载的流量比例。
+ARG BASE_IMAGE=debt-audit-web:1.0.0
+FROM ${BASE_IMAGE}
+
+ARG APP_VERSION=drill
+RUN echo "${APP_VERSION}" > /usr/share/nginx/html/version.txt

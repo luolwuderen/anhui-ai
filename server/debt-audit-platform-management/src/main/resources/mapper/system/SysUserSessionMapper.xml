@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.system.mapper.SysUserSessionMapper">
+    <select id="selectSessionPage" resultType="cn.com.css.system.dto.UserSessionVO">select s.id, s.user_id as userId, u.username, u.real_name as realName, s.login_type as loginType, s.ip, s.login_time as loginTime, s.last_active_time as lastActiveTime, s.status, s.logout_time as logoutTime from sys_user_session s left join sys_user u on u.id = s.user_id where 1 = 1 <if test="keyword != null and keyword != ''"> and (u.username like concat('%', #{keyword}, '%') or u.real_name like concat('%', #{keyword}, '%'))</if><if test='userId != null'> and s.user_id = #{userId}</if><if test="ip != null and ip != ''"> and s.ip like concat('%', #{ip}, '%')</if><if test='status != null'> and s.status = #{status}</if> order by s.id desc</select>
+</mapper>

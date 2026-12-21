@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.system.mapper.SysMenuMapper">
+    <select id="selectByUserId">select distinct m.* from sys_menu m join sys_role_menu rm on rm.menu_id = m.id join sys_user_role ur on ur.role_id = rm.role_id where ur.user_id = #{userId} and m.status = 1 and m.visible = 1 order by m.sort asc, m.id asc</select>
+
+    <select id="selectPermsByUserId">select distinct m.perm from sys_menu m join sys_role_menu rm on rm.menu_id = m.id join sys_user_role ur on ur.role_id = rm.role_id where ur.user_id = #{userId} and m.status = 1 and m.perm is not null</select>
+</mapper>

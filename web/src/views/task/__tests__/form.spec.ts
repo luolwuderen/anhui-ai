@@ -1,0 +1,374 @@
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia, type Pinia } from 'pinia'
+
+const mocks = vi.hoisted(() => ({
+  push: vi.fn(),
+  fetchProjects: vi.fn(),
+  fetchProjectOptions: vi.fn(),
+  fetchDicts: vi.fn(),
+  fetchTaskDetail: vi.fn(),
+  fetchWorkflows: vi.fn(),
+  createTask: vi.fn(),
+  updateTask: vi.fn(),
+  deleteProjects: vi.fn(),
+  toast: vi.fn(),
+  route: { params: {} as Record<string, string> }
+}))
+
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: mocks.push }),
+  useRoute: () => ({ params: mocks.route.params })
+}))
+vi.mock('@/api/task', () => ({
+  fetchProjects: mocks.fetchProjects,
+  fetchProjectOptions: mocks.fetchProjectOptions,
+  fetchTaskDetail: mocks.fetchTaskDetail,
+  createTask: mocks.createTask,
+  updateTask: mocks.updateTask
+}))
+vi.mock('@/api/system', () => ({
+  fetchDicts: mocks.fetchDicts
+}))
+vi.mock('@/api/workflow', () => ({
+  fetchWorkflows: mocks.fetchWorkflows
+}))
+vi.mock('@/api/project', () => ({
+  deleteProjects: mocks.deleteProjects,
+  fetchProjectArchive: vi.fn(),
+  fetchProjectCandidates: vi.fn(),
+  importProjectRows: vi.fn(),
+  parseProjectExcel: vi.fn()
+}))
+vi.mock('@/utils/feedback', () => ({
+  toast: mocks.toast
+}))
+
+import TaskForm from '@/views/task/form.vue'
+import { permission } from '@/directives/permission'
+import { useUserStore } from '@/stores/user'
+
+const projects = [
+  {
+    id: 1,
+    projectName: '城东区产业园区基础设施建设项目',
+    projectCode: '3401002026001',
+    region: '城东区',
+    unit: '城东开发区管委会',
+    projectType: '园区基础设施',
+    fundField: '产业园区基础设施领域',
+    applyAmount: 28500,
+    maturity: 100
+  },
+  {
+    id: 2,
+    projectName: '市本级保障性安居工程配套项目',
+    projectCode: '3401002026002',
+    region: '市本级',
+    unit: '市住建局',
+    projectType: '保障性安居工程',
+    fundField: '保障性安居领域',
+    applyAmount: 15200,
+    maturity: 33
+  }
+]
+
+let pinia: Pinia
+
+const dicts = {
+  task_exec_mode: [
+    { code: 'AUTO', name: '自动执行', remark: '批次数据就绪即触发' },
+    { code: 'TIMER', name: '定时执行', remark: '按固定周期自动运行' },
+    { code: 'MANUAL', name: '手动执行', remark: '仅保存配置，人工发起' }
+  ],
+  task_trigger_event: [
+    { code: 'BATCH_READY', name: '批次数据就绪（推荐）' },
+    { code: 'PROJECT_NEW', name: '新项目入库' }
+  ],
+  task_trigger_delay: [
+    { code: 'IMMEDIATE', name: '立即触发' },
+    { code: 'DELAY_5', name: '延迟 5 分钟（等材料落定）' }
+  ],
+  task_retry_policy: [
+    { code: 'NONE', name: '不重试' },
+    { code: 'ONCE', name: '1 次（间隔 10 分钟）' }
+  ],
+  task_exec_freq: [
+    { code: 'DAILY', name: '每日' },
+    { code: 'WEEKLY', name: '每周' },
+    { code: 'MONTHLY', name: '每月' },
+    { code: 'CRON', name: '自定义（Cron）' }
+  ],
+  task_exec_weekday: [
+    { code: 'MON', name: '每周一' },
+    { code: 'FRI', name: '每周五' }
+  ],
+  task_exec_monthday: [
+    { code: 'DAY1', name: '每月 1 日' },
+    { code: 'DAY25', name: '每月 25 日' }
+  ],
+  task_miss_policy: [
+    { code: 'DEFER', name: '顺延补跑（推荐）' },
+    { code: 'SKIP', name: '跳过本次' }
+  ]
+}
+
+const projectOptions = {
+  regions: ['城东区', '市本级'],
+  units: ['城东开发区管委会', '市住建局', '市水务集团'],
+  batches: ['发行申报·2026年第3批次', '需求申报·2026年第3批次'],
+  projectTypes: ['园区基础设施', '保障性安居工程', '市政基础设施'],
+  fundFields: ['产业园区基础设施领域', '保障性安居领域']
+}
+
+async function mountForm(): Promise<VueWrapper> {
+  const wrapper = mount(TaskForm, {
+    global: {
+      plugins: [pinia],
+      directives: { perm: permission },
+      stubs: {
+        ProjectImportModal: { template: '<div class="imp-stub" />' },
+        ProjectArchiveModal: { template: '<div class="arc-stub" />' }
+      }
+    }
+  })
+  await flushPromises()
+  return wrapper
+}
+
+function nameInput(wrapper: VueWrapper) {
+  return wrapper.find('input[placeholder^="如："]')
+}
+
+function saveButton(wrapper: VueWrapper) {
+  return wrapper.find('.wz-foot .btn.primary')
+}
+
+function configOf(payload: any) {
+  return JSON.parse(payload.configJson)
+}
+
+beforeEach(() => {
+  vi.clearAllMocks()
+  localStorage.clear()
+  mocks.route.params = {}
+  pinia = createPinia()
+  setActivePinia(pinia)
+  useUserStore().perms = ['task:create', 'task:update']
+  mocks.fetchProjects.mockResolvedValue({ records: projects, total: projects.length })
+  mocks.fetchProjectOptions.mockResolvedValue(projectOptions)
+  mocks.fetchDicts.mockResolvedValue(dicts)
+  mocks.fetchWorkflows.mockResolvedValue([
+    { id: 7, name: '标准审核流程', status: 'ENABLED', version: 'V1.2', nodeCount: 4, edgeCount: 3 },
+    { id: 8, name: '简化审核流程', status: 'DISABLED', version: 'V1.0', nodeCount: 2, edgeCount: 1 }
+  ])
+  mocks.createTask.mockResolvedValue(1)
+  mocks.updateTask.mockResolvedValue(undefined)
+  mocks.deleteProjects.mockResolvedValue({ deleted: 1, skipped: 0 })
+})
+
+describe('新建/编辑任务页（原型布局）', () => {
+  it('新建模式渲染页签、基本信息、执行方式与项目范围', async () => {
+    const wrapper = await mountForm()
+
+    expect(wrapper.find('.page-tabs').text()).toContain('审核任务配置')
+    expect(wrapper.find('.ptab.active').text()).toContain('新建评审任务')
+    expect(wrapper.findAll('.nt-sec').map((item) => item.text())).toEqual([
+      '基本信息',
+      '执行方式',
+      '项目范围'
+    ])
+    expect(wrapper.findAll('.nt-mode')).toHaveLength(3)
+    expect(wrapper.findAll('.nt-mode').map((item) => item.find('b').text())).toEqual([
+      '自动执行',
+      '定时执行',
+      '手动执行'
+    ])
+    expect(wrapper.text()).toContain('批次数据就绪即触发')
+    expect(wrapper.findAll('.nt-mode')[0].classes()).toContain('on')
+    expect(wrapper.findAll('.wz-grid select')).toHaveLength(5)
+    expect(wrapper.findAll('.wz-grid select')[0].findAll('option').map((item) => item.text())).toEqual([
+      '请选择区划',
+      '城东区',
+      '市本级'
+    ])
+    expect(mocks.fetchDicts).toHaveBeenCalledWith(
+      expect.arrayContaining(['task_exec_mode', 'task_miss_policy'])
+    )
+    expect(mocks.fetchProjectOptions).toHaveBeenCalledTimes(1)
+    expect(wrapper.findAll('.pm-switch .pm-sw').map((item) => item.text())).toEqual([
+      '按条件归集',
+      '导入项目清单'
+    ])
+    expect(wrapper.find('.wz-foot').text()).toContain('保存')
+  })
+
+  it('执行工作流取真实流程列表并标注未启用流程', async () => {
+    const wrapper = await mountForm()
+
+    expect(mocks.fetchWorkflows).toHaveBeenCalledTimes(1)
+    const options = wrapper
+      .findAll('.form-grid select')[0]
+      .findAll('option')
+      .map((item) => item.text())
+    expect(options).toEqual([
+      '未绑定（内置执行器）',
+      '标准审核流程',
+      '简化审核流程（未启用）'
+    ])
+  })
+
+  it('任务名称为空时提示且不提交', async () => {
+    const wrapper = await mountForm()
+
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(mocks.toast).toHaveBeenCalledWith('请填写任务名称', 'err')
+    expect(mocks.createTask).not.toHaveBeenCalled()
+  })
+
+  it('按条件归集时校验必录项并提交命中的项目与配置', async () => {
+    const wrapper = await mountForm()
+    await nameInput(wrapper).setValue('2026年第7批次项目评审')
+
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(mocks.toast).toHaveBeenCalledWith('区划为必录项，请选择区划', 'err')
+    expect(mocks.createTask).not.toHaveBeenCalled()
+
+    const selects = wrapper.findAll('.wz-grid select')
+    await selects[0].setValue('城东区')
+    await selects[3].setValue('产业园区基础设施领域')
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(mocks.createTask).toHaveBeenCalledTimes(1)
+    const payload = mocks.createTask.mock.calls[0][0]
+    expect(payload).toMatchObject({
+      name: '2026年第7批次项目评审',
+      execMode: 'AUTO',
+      projectIds: [1, 2]
+    })
+    const config = configOf(payload)
+    expect(config.projMode).toBe('cond')
+    expect(config.scope.region).toBe('城东区')
+    expect(config.scope.fundField).toBe('产业园区基础设施领域')
+  })
+
+  it('按条件归集会带上区划、资金投向等筛选条件查询项目', async () => {
+    const wrapper = await mountForm()
+    const selects = wrapper.findAll('.wz-grid select')
+    await selects[0].setValue('市本级')
+    await selects[4].setValue('市住建局')
+
+    await nameInput(wrapper).setValue('条件查询校验')
+    await selects[3].setValue('保障性安居领域')
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(mocks.fetchProjects).toHaveBeenLastCalledWith(
+      expect.objectContaining({ region: '市本级', unit: '市住建局', fundField: '保障性安居领域' })
+    )
+  })
+
+  it('导入项目清单需先勾选并加入任务后才能保存', async () => {
+    const wrapper = await mountForm()
+    await nameInput(wrapper).setValue('导入清单任务')
+    await wrapper.findAll('.pm-switch .pm-sw')[1].trigger('click')
+
+    expect(wrapper.find('.pm-tb').exists()).toBe(true)
+    expect(wrapper.findAll('.pm-tb tbody tr')).toHaveLength(2)
+
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+    expect(mocks.toast).toHaveBeenCalledWith('请先勾选项目并点「导入任务」', 'warn')
+    expect(mocks.createTask).not.toHaveBeenCalled()
+
+    await wrapper.findAll('.pm-tb tbody tr')[0].find('input[type="checkbox"]').setValue(true)
+    await wrapper.findAll('.toolbar .btn')[0].trigger('click')
+    expect(wrapper.find('.wz-stat').text()).toContain('已加入任务 1 个')
+
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(mocks.createTask).toHaveBeenCalledTimes(1)
+    const payload = mocks.createTask.mock.calls[0][0]
+    expect(payload.projectIds).toEqual([1])
+    expect(configOf(payload).projMode).toBe('import')
+  })
+
+  it('编辑模式回填任务信息与扩展配置，保存调用更新接口', async () => {
+    mocks.route.params = { id: '3' }
+    mocks.fetchTaskDetail.mockResolvedValue({
+      id: 3,
+      name: '2026年第6批次新申报项目评审',
+      execMode: 'TIMER',
+      publishStatus: 'DISABLED',
+      projectCount: 1,
+      remark: '对存量项目复核',
+      projectIds: [2],
+      workflowId: 7,
+      configJson: JSON.stringify({
+        exec: 'TIMER',
+        freq: 'WEEKLY',
+        time: '03:30',
+        miss: 'SKIP',
+        projMode: 'import',
+        scope: {
+          region: '市本级',
+          batch: '',
+          projectType: '',
+          fundField: '保障性安居领域',
+          unit: '市住建局',
+          sqlOn: false,
+          sql: ''
+        }
+      })
+    })
+
+    const wrapper = await mountForm()
+
+    expect(wrapper.find('.ptab.active').text()).toContain('编辑评审任务')
+    expect((nameInput(wrapper).element as HTMLInputElement).value).toBe('2026年第6批次新申报项目评审')
+    expect(wrapper.findAll('.nt-mode')[1].classes()).toContain('on')
+    const freqSelect = wrapper.findAll('.nt-cfg select')[0].element as HTMLSelectElement
+    expect(freqSelect.value).toBe('WEEKLY')
+    expect(wrapper.findAll('.pm-switch .pm-sw')[1].classes()).toContain('on')
+    expect(wrapper.find('.wz-stat').text()).toContain('已加入任务 1 个')
+
+    await nameInput(wrapper).setValue('第6批次复核（修订）')
+    await saveButton(wrapper).trigger('click')
+    await flushPromises()
+
+    expect(mocks.updateTask).toHaveBeenCalledTimes(1)
+    const [id, payload] = mocks.updateTask.mock.calls[0]
+    expect(id).toBe(3)
+    expect(payload).toMatchObject({ name: '第6批次复核（修订）', execMode: 'TIMER', workflowId: 7 })
+  })
+
+  it('导入按钮打开批量导入弹窗，删除后重新加载项目', async () => {
+    const wrapper = await mountForm()
+    await wrapper.findAll('.pm-switch .pm-sw')[1].trigger('click')
+
+    await wrapper.findAll('.toolbar .btn')[2].trigger('click')
+    expect(wrapper.find('.imp-stub').exists()).toBe(true)
+
+    await wrapper.findAll('.pm-tb tbody tr')[0].find('input[type="checkbox"]').setValue(true)
+    await wrapper.findAll('.toolbar .btn')[3].trigger('click')
+    expect(wrapper.find('.modal-mask').text()).toContain('确定删除选中的')
+    await wrapper.find('.modal-foot .btn.danger').trigger('click')
+    await flushPromises()
+
+    expect(mocks.deleteProjects).toHaveBeenCalledWith([1])
+    expect(mocks.fetchProjects).toHaveBeenCalledTimes(2)
+  })
+
+  it('取消返回任务列表', async () => {
+    const wrapper = await mountForm()
+
+    await wrapper.find('.wz-foot .btn.ghost').trigger('click')
+
+    expect(mocks.push).toHaveBeenCalledWith('/task/list')
+  })
+})

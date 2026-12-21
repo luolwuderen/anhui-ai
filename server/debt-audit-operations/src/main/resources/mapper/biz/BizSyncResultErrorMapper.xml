@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizSyncResultErrorMapper">
+    <select id="selectRetryableRunProjectIds" resultType="java.lang.Long">
+        select distinct e.run_project_id
+        from biz_sync_result_error e
+        where not exists (select 1 from biz_sync_result r where r.run_project_id = e.run_project_id)
+        order by e.run_project_id
+        limit #{limit}
+    </select>
+
+    <select id="countRetryable" resultType="long">
+        select count(distinct e.run_project_id)
+        from biz_sync_result_error e
+        where not exists (select 1 from biz_sync_result r where r.run_project_id = e.run_project_id)
+    </select>
+</mapper>

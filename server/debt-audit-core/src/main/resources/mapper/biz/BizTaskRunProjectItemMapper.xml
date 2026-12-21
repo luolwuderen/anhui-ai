@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizTaskRunProjectItemMapper">
+    <select id="selectByRunProject">select id, run_project_id as runProjectId, run_id as runId, task_id as taskId, project_id as projectId, dim, rule_code as ruleCode, rule_desc as ruleDesc, risk_level as riskLevel, conclusion, basis, hint, summary, location_file as locationFile, location_field as locationField, confirm_result as confirmResult, confirm_opinion as confirmOpinion, confirmed, confirm_by as confirmBy, confirm_time as confirmTime, sort from biz_task_run_project_item where run_project_id = #{runProjectId} order by sort asc</select>
+
+    <select id="selectByRunId">select id, run_project_id as runProjectId, run_id as runId, task_id as taskId, project_id as projectId, dim, rule_code as ruleCode, rule_desc as ruleDesc, risk_level as riskLevel, conclusion, basis, hint, summary, location_file as locationFile, location_field as locationField, confirm_result as confirmResult, confirm_opinion as confirmOpinion, confirmed, confirm_by as confirmBy, confirm_time as confirmTime, sort from biz_task_run_project_item where run_id = #{runId} order by run_project_id asc, sort asc</select>
+</mapper>

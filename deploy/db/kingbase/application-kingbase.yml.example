@@ -1,0 +1,22 @@
+# 金仓 KingbaseES V8 连接模板（T11-08）
+# 用法：复制为 application-kingbase.yml 到启动配置目录，或通过 --spring.config.additional-location 引入；
+# 数据库需由 DBA 按厂商文档开启 MySQL 兼容模式后再联调。
+spring:
+  datasource:
+    url: jdbc:kingbase8://127.0.0.1:54321/debt_audit?currentSchema=public
+    username: DEBT_AUDIT
+    password: CHANGE_ME
+    driver-class-name: com.kingbase8.Driver
+  flyway:
+    # 现有迁移为 MySQL DDL，国产库先由 KDTS 转换或 DBA 预建 schema，再按需开启版本管理
+    enabled: false
+app:
+  db:
+    vendor: kingbase
+
+# JDBC 驱动（kingbase8-*.jar）不在公共 Maven 仓库，按现场方式二选一：
+# 1) 构建镜像时 COPY 到 /app/lib，并在镜像内将驱动加入 classpath；
+# 2) 安装到本地仓库后使用 vendor 依赖：
+#    mvn install:install-file -DgroupId=com.kingbase -DartifactId=kingbase8 \
+#      -Dversion=8.6.0 -Dpackaging=jar -Dfile=kingbase8-8.6.0.jar
+#    再在 server/debt-audit-server/pom.xml 增加同坐标依赖后重新打包。

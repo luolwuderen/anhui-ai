@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.system.mapper.SysParamMapper">
+    <select id="selectParamsByKeys">select param_key as paramKey, param_value as paramValue from sys_param where param_key in <foreach collection='keys' item='key' open='(' separator=',' close=')'>#{key}</foreach></select>
+</mapper>

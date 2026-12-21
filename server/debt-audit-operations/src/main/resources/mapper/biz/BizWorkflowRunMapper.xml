@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizWorkflowRunMapper">
+    <select id="selectLastRuns" resultType="cn.com.css.biz.dto.WorkflowLastRunVO">
+        select workflow_id as workflowId, max(start_time) as lastRunTime, count(*) as runCount
+        from biz_workflow_run
+        group by workflow_id
+    </select>
+</mapper>

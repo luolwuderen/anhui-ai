@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizKbSearchCacheMapper">
+    <update id="touch">UPDATE biz_kb_search_cache SET hit_count = hit_count + 1, last_hit_time = #{now} WHERE cache_key = #{cacheKey}</update>
+
+    <delete id="deleteExpired">DELETE FROM biz_kb_search_cache WHERE expire_time &lt;= #{now}</delete>
+</mapper>

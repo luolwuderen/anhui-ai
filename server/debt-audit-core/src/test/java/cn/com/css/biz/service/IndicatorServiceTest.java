@@ -1,0 +1,288 @@
+package cn.com.css.biz.service;
+
+import cn.com.css.biz.dto.IndicatorImportPreviewVO;
+import cn.com.css.biz.dto.IndicatorMoveRequest;
+import cn.com.css.biz.dto.IndicatorSaveRequest;
+import cn.com.css.biz.dto.IndicatorTestRequest;
+import cn.com.css.biz.dto.IndicatorTestResultVO;
+import cn.com.css.biz.dto.IndicatorTreeVO;
+import cn.com.css.biz.entity.BizIndicator;
+import cn.com.css.biz.entity.BizIndicatorSynonym;
+import cn.com.css.biz.mapper.BizIndicatorMapper;
+import cn.com.css.biz.mapper.BizIndicatorSynonymMapper;
+import cn.com.css.biz.mapper.BizIndicatorSynonymWordMapper;
+import cn.com.css.biz.service.impl.IndicatorServiceImpl;
+import cn.com.css.common.exception.BizException;
+
+import org.apache.poi.ss.usermodel.Row;
+import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockMultipartFile;
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.io.ByteArrayOutputStream;
+import java.util.List;
+
+@ExtendWith(MockitoExtension.class)
+class IndicatorServiceTest {
+
+    @Mock
+    private BizIndicatorMapper indicatorMapper;
+    @Mock
+    private BizIndicatorSynonymMapper synonymMapper;
+    @Mock
+    private BizIndicatorSynonymWordMapper synonymWordMapper;
+    @Mock
+    private IndicatorExtractService extractService;
+
+    private IndicatorService service;
+
+    @BeforeEach
+    void setUp() {
+        service = new IndicatorServiceImpl(indicatorMapper, synonymMapper, synonymWordMapper, extractService);
+    }
+
+    @Test
+    @DisplayName("指标树按分类过滤并统计启用停用草稿数量")
+    void shouldBuildTreeWithStats() {
+        when(indicatorMapper.selectList(any())).thenReturn(List.of(
+                category(1L, "IMPL", "实施方案指标"),
+                category(2L, "FIN", "财评报告指标"),
+                item(11L, 1L, "IMPL-A01", "项目名称", "ENABLED"),
+                item(12L, 1L, "IMPL-A04", "项目总投资", "DRAFT"),
+                item(21L, 2L, "FIN-B10", "本息覆盖倍数", "DISABLED")
+        ));
+
+        IndicatorTreeVO all = service.tree(null, null);
+        assertThat(all.getGroups()).hasSize(2);
+        assertThat(all.getTotal()).isEqualTo(3);
+        assertThat(all.getEnabled()).isEqualTo(1);
+        assertThat(all.getDisabled()).isEqualTo(1);
+        assertThat(all.getDraft()).isEqualTo(1);
+
+        IndicatorTreeVO filtered = service.tree("IMPL", "项投");
+        assertThat(filtered.getGroups()).hasSize(1);
+        assertThat(filtered.getHit()).isEqualTo(1);
+        assertThat(filtered.getGroups().get(0).getItems().get(0).getName()).isEqualTo("项目总投资");
+    }
+
+    @Test
+    @DisplayName("新增二级指标自动编码并继承分类材料名称")
+    void shouldCreateIndicatorWithNextCode() {
+        when(indicatorMapper.selectById(1L)).thenReturn(category(1L, "IMPL", "实施方案指标"));
+        when(indicatorMapper.selectCount(any())).thenReturn(0L);
+        when(indicatorMapper.selectList(any())).thenReturn(List.of(
+                item(11L, 1L, "IMPL-A01", "项目名称", "ENABLED"),
+                item(12L, 1L, "IMPL-A02", "业主单位", "ENABLED")
+        ));
+        IndicatorSaveRequest request = new IndicatorSaveRequest();
+        request.setLevel(2);
+        request.setParentId(1L);
+        request.setName("绩效目标表规范性");
+        request.setExtractMode("LLM");
+
+        BizIndicator created = service.create(request, "李晨霞");
+
+        assertThat(created.getCode()).isEqualTo("IMPL-A03");
+        assertThat(created.getStatus()).isEqualTo(BizIndicator.STATUS_DRAFT);
+        assertThat(created.getReferenced()).isZero();
+        assertThat(created.getPromptExtract())
+                .contains("绩效目标表规范性")
+                .contains("不得编造")
+                .doesNotContain("以 JSON 输出", "\"值\"", "\"依据片段\"");
+        verify(indicatorMapper).insert(created);
+    }
+
+    @Test
+    @DisplayName("启用前缺少提取配置时拒绝保存")
+    void shouldRejectEnableWithoutConfig() {
+        when(indicatorMapper.selectById(11L)).thenReturn(item(11L, 1L, "IMPL-A01", "项目名称", "DRAFT"));
+        when(indicatorMapper.selectCount(any())).thenReturn(0L);
+        IndicatorSaveRequest request = new IndicatorSaveRequest();
+        request.setName("项目名称");
+        request.setStatus("ENABLED");
+        request.setExtractMode(null);
+
+        assertThatThrownBy(() -> service.update(11L, request, "李晨霞"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("提取方式");
+        verify(indicatorMapper, never()).updateById(any(BizIndicator.class));
+    }
+
+    @Test
+    @DisplayName("调整归属重新编码并同步同义词组编码")
+    void shouldMoveIndicatorAndSyncSynonymCode() {
+        BizIndicator current = item(11L, 1L, "IMPL-A01", "项目名称", "ENABLED");
+        current.setDocName("《实施方案》");
+        current.setPromptExtract("请从《实施方案》中提取项目名称");
+        BizIndicator target = category(2L, "FIN", "财评报告指标");
+        target.setDocName("《财务评价报告》");
+        when(indicatorMapper.selectById(11L)).thenReturn(current);
+        when(indicatorMapper.selectById(2L)).thenReturn(target);
+        when(indicatorMapper.selectList(any())).thenReturn(List.of());
+        BizIndicatorSynonym group = new BizIndicatorSynonym();
+        group.setId(9L);
+        group.setIndicatorId(11L);
+        when(synonymMapper.selectList(any())).thenReturn(List.of(group));
+        IndicatorMoveRequest request = new IndicatorMoveRequest();
+        request.setTargetParentId(2L);
+        request.setKeepCode(false);
+
+        BizIndicator moved = service.move(11L, request, "李晨霞");
+
+        assertThat(moved.getCode()).isEqualTo("FIN-B01");
+        assertThat(moved.getCategory()).isEqualTo("FIN");
+        assertThat(moved.getPromptExtract()).contains("《财务评价报告》");
+        assertThat(group.getIndicatorCode()).isEqualTo("FIN-B01");
+        verify(synonymMapper).updateById(group);
+    }
+
+    @Test
+    @DisplayName("被流程引用的指标不可删除")
+    void shouldRejectDeleteReferencedIndicator() {
+        BizIndicator indicator = item(11L, 1L, "IMPL-A01", "项目名称", "ENABLED");
+        indicator.setReferenced(1);
+        when(indicatorMapper.selectById(11L)).thenReturn(indicator);
+
+        assertThatThrownBy(() -> service.delete(11L))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("引用");
+        verify(indicatorMapper, never()).deleteById(anyLong());
+    }
+
+    @Test
+    @DisplayName("Excel 导入预览校验分类、空名称与文件内重名")
+    void shouldPreviewImportWithValidation() throws Exception {
+        when(indicatorMapper.selectList(any())).thenReturn(List.of(
+                category(1L, "IMPL", "实施方案指标")
+        ));
+        MockMultipartFile file = workbook();
+
+        IndicatorImportPreviewVO preview = service.importPreview(file);
+
+        assertThat(preview.getTotal()).isEqualTo(3);
+        assertThat(preview.getOkCount()).isEqualTo(1);
+        assertThat(preview.getSkipCount()).isEqualTo(2);
+        assertThat(preview.getRows())
+                .extracting(row -> row.getReason())
+                .contains("文件内重名", "分类不存在");
+        assertThat(preview.getRows().get(0).getPreCode()).startsWith("IMPL-A");
+    }
+
+    @Test
+    @DisplayName("SQL 指标试提取返回取数结果且不写入指标值")
+    void shouldTestSqlIndicator() {
+        BizIndicator indicator = item(11L, 1L, "IMPL-A01", "项目总投资", "ENABLED");
+        indicator.setExtractMode("SQL");
+        indicator.setFieldName("t_project_total_invest");
+        indicator.setSqlText("SELECT total_invest FROM t_project_info WHERE project_code = :code");
+        when(indicatorMapper.selectById(11L)).thenReturn(indicator);
+        IndicatorTestRequest request = new IndicatorTestRequest();
+        request.setProjectCode("3401002026001");
+
+        IndicatorTestResultVO result = service.test(11L, request);
+
+        assertThat(result.getMode()).isEqualTo("SQL");
+        assertThat(result.getConfidence()).isEqualByComparingTo("0.99");
+        assertThat(result.getSourceFragment()).contains("t_project_total_invest");
+        assertThat(result.getMessage()).contains("3401002026001");
+        verify(indicatorMapper, never()).updateById(any(BizIndicator.class));
+    }
+
+    @Test
+    @DisplayName("LLM 指标试提取委托真实提取服务并映射结果")
+    void shouldTestLlmIndicatorViaExtractService() {
+        BizIndicator indicator = item(11L, 1L, "IMPL-A01", "项目总投资", "ENABLED");
+        indicator.setExtractMode("LLM");
+        indicator.setDocName("《实施方案》");
+        when(indicatorMapper.selectById(11L)).thenReturn(indicator);
+        IndicatorExtractService.Result extracted = new IndicatorExtractService.Result();
+        extracted.setValue("45,300");
+        extracted.setUnit("万元");
+        extracted.setSourceDoc("《实施方案》");
+        extracted.setSourcePage(3);
+        extracted.setSourceFragment("本项目总投资 45,300 万元");
+        extracted.setConfidence(new java.math.BigDecimal("0.9200"));
+        extracted.setMessage("真实提取完成（模型 Qwen3.5）");
+        when(extractService.extractOne(eq(indicator), any(), isNull())).thenReturn(extracted);
+
+        IndicatorTestRequest request = new IndicatorTestRequest();
+        request.setSample("本项目总投资 45,300 万元");
+
+        IndicatorTestResultVO result = service.test(11L, request);
+
+        assertThat(result.getMode()).isEqualTo("LLM");
+        assertThat(result.getValue()).isEqualTo("45,300");
+        assertThat(result.getUnit()).isEqualTo("万元");
+        assertThat(result.getSourcePage()).isEqualTo(3);
+        assertThat(result.getConfidence()).isEqualByComparingTo("0.9200");
+        assertThat(result.getMessage()).contains("真实提取完成").contains("试提取不写入");
+        verify(extractService).extractOne(eq(indicator), any(), isNull());
+    }
+
+    private MockMultipartFile workbook() throws Exception {
+        try (XSSFWorkbook workbook = new XSSFWorkbook();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet sheet = workbook.createSheet("指标");
+            Row header = sheet.createRow(0);
+            String[] headers = { "一级分类", "指标名称", "片段提取方式", "提取方式", "说明" };
+            for (int i = 0; i < headers.length; i++) {
+                header.createCell(i).setCellValue(headers[i]);
+            }
+            writeRow(sheet.createRow(1), "实施方案指标", "绩效目标表完整性");
+            writeRow(sheet.createRow(2), "实施方案指标", "绩效目标表完整性");
+            writeRow(sheet.createRow(3), "不存在的分类", "资本金到位金额");
+            workbook.write(out);
+            return new MockMultipartFile("file", "指标导入模板.xlsx",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", out.toByteArray());
+        }
+    }
+
+    private void writeRow(Row row, String category, String name) {
+        row.createCell(0).setCellValue(category);
+        row.createCell(1).setCellValue(name);
+    }
+
+    private BizIndicator category(Long id, String code, String name) {
+        BizIndicator indicator = new BizIndicator();
+        indicator.setId(id);
+        indicator.setParentId(0L);
+        indicator.setLevel(1);
+        indicator.setCategory(code);
+        indicator.setCode(code);
+        indicator.setShortCode(code);
+        indicator.setName(name);
+        indicator.setStatus(BizIndicator.STATUS_ENABLED);
+        return indicator;
+    }
+
+    private BizIndicator item(Long id, Long parentId, String code, String name, String status) {
+        BizIndicator indicator = new BizIndicator();
+        indicator.setId(id);
+        indicator.setParentId(parentId);
+        indicator.setLevel(2);
+        indicator.setCategory("IMPL");
+        indicator.setCode(code);
+        indicator.setShortCode(code.substring(code.indexOf('-') + 1));
+        indicator.setName(name);
+        indicator.setStatus(status);
+        indicator.setReferenced(0);
+        indicator.setExtractMode("LLM");
+        indicator.setFragmentMode("KB");
+        return indicator;
+    }
+}

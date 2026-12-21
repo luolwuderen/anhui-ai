@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizReportTemplateVersionMapper">
+    <select id="selectByTemplate">select id, template_id as templateId, version_no as versionNo, content_html as contentHtml, config_json as configJson, change_note as changeNote, created_by as createdBy, created_name as createdName, create_time as createTime from biz_report_template_version where template_id = #{templateId} order by id desc</select>
+
+    <select id="selectVersion">select id, template_id as templateId, version_no as versionNo, content_html as contentHtml, config_json as configJson, change_note as changeNote, created_by as createdBy, created_name as createdName, create_time as createTime from biz_report_template_version where template_id = #{templateId} and version_no = #{versionNo}</select>
+</mapper>

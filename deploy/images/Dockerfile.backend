@@ -1,0 +1,39 @@
+# 后端运行镜像（T11-07）：默认 amd64/arm64 通用 Temurin 21 JRE。
+# 信创环境通过 BASE_IMAGE 指向麒麟 / 统信提供的 JDK 21 镜像即可，无需改 Dockerfile。
+ARG BASE_IMAGE=eclipse-temurin:21-jre
+
+FROM ${BASE_IMAGE}
+
+ARG INSTALL_FONTS=true
+ARG APP_UID=10001
+
+ENV TZ=Asia/Shanghai \
+    LANG=C.UTF-8 \
+    JAVA_OPTS="-XX:MaxRAMPercentage=70 -Duser.timezone=Asia/Shanghai -Dfile.encoding=UTF-8"
+
+# 报告 PDF 中文字体：Debian/Ubuntu 基础镜像安装 wqy-microhei.ttf（命中 ReportPdfRenderer 内置探测路径）；
+# Alpine 基础镜像无 TTF 中文字体包，仅装时区，PDF 需挂载 TTF 后配置 APP_REPORT_PDF_FONT_PATH；
+# 麒麟 / 统信基础镜像若无 apt/apk，可传 --build-arg INSTALL_FONTS=false 并挂载字体后配置该变量。
+RUN if [ "$INSTALL_FONTS" = "true" ]; then \
+        if command -v apt-get >/dev/null 2>&1; then \
+            apt-get update \
+            && apt-get install -y --no-install-recommends fontconfig tzdata fonts-wqy-microhei \
+            && rm -rf /var/lib/apt/lists/*; \
+        elif command -v apk >/dev/null 2>&1; then \
+            apk add --no-cache tzdata; \
+            echo "当前基础镜像为 Alpine，未安装 TTF 中文字体，请挂载字体并配置 APP_REPORT_PDF_FONT_PATH"; \
+        else \
+            echo "基础镜像无 apt/apk，跳过字体与依赖安装"; \
+        fi; \
+    fi
+
+WORKDIR /app
+RUN mkdir -p /app/data/plugins && chown -R ${APP_UID}:${APP_UID} /app/data
+
+COPY --chown=${APP_UID}:${APP_UID} server/debt-audit-server/target/debt-audit-server-1.0.0-SNAPSHOT.jar /app/app.jar
+
+USER ${APP_UID}
+
+EXPOSE 8080
+
+ENTRYPOINT ["sh", "-c", "exec java $JAVA_OPTS -jar /app/app.jar"]

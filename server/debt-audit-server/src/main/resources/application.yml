@@ -1,0 +1,183 @@
+server:
+  port: 8080
+
+spring:
+  application:
+    name: debt-audit
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.security.servlet.UserDetailsServiceAutoConfiguration
+      - org.springframework.boot.autoconfigure.data.redis.RedisRepositoriesAutoConfiguration
+  datasource:
+    url: jdbc:mysql://127.0.0.1:3306/debt_audit?useUnicode=true&characterEncoding=utf8&useSSL=false&serverTimezone=Asia/Shanghai&allowPublicKeyRetrieval=true
+    username: root
+    password: "123456"
+    driver-class-name: com.mysql.cj.jdbc.Driver
+    hikari:
+      maximum-pool-size: 10
+      minimum-idle: 2
+  flyway:
+    enabled: true
+    baseline-on-migrate: true
+    locations: classpath:db/migration
+  jackson:
+    time-zone: Asia/Shanghai
+    date-format: yyyy-MM-dd HH:mm:ss
+  servlet:
+    multipart:
+      # 部门印章上传：单文件 3MB 上限，预留表单开销
+      max-file-size: 10MB
+      max-request-size: 10MB
+  # 开放接口限流（T11-13）：Redis 不可用时自动降级为进程内固定窗口，连接为懒建立，启动不强依赖
+  data:
+    redis:
+      host: ${OPEN_API_REDIS_HOST:127.0.0.1}
+      port: ${OPEN_API_REDIS_PORT:6379}
+      database: ${OPEN_API_REDIS_DB:0}
+      timeout: 2s
+      connect-timeout: 1s
+
+# 开放接口文档（T11-13）：生产环境可将 api-docs / swagger-ui 的 enabled 置为 false 关闭
+springdoc:
+  api-docs:
+    enabled: true
+    path: /v3/api-docs
+  swagger-ui:
+    enabled: true
+    path: /swagger-ui.html
+    tags-sorter: alpha
+    operations-sorter: alpha
+
+mybatis-plus:
+  mapper-locations: classpath*:/mapper/**/*.xml
+  configuration:
+    map-underscore-to-camel-case: true
+  global-config:
+    banner: false
+    db-config:
+      id-type: auto
+
+app:
+  # 文件存储根目录（相对启动目录）：部门印章等附件落盘位置，可用环境变量覆盖
+  storage:
+    root: ${APP_STORAGE_ROOT:./data/uploads}
+  # 一体化债务系统真实对接；数据库 sys_integration 优先，此处仅作环境变量注入与兜底
+  integration:
+    debt:
+      base-url: ${INTEGRATION_DEBT_BASE_URL:}
+      auth-type: ${INTEGRATION_DEBT_AUTH_TYPE:HMAC}
+      app-key: ${INTEGRATION_DEBT_APP_KEY:}
+      app-secret: ${INTEGRATION_DEBT_APP_SECRET:}
+      timeout-ms: 10000
+      batch-size: 50
+      enabled: ${INTEGRATION_DEBT_ENABLED:false}
+      schedule-enabled: ${INTEGRATION_DEBT_SCHEDULE_ENABLED:false}
+      pull-cron: "${INTEGRATION_DEBT_PULL_CRON:0 0/30 * * * ?}"
+  db:
+    # 数据库类型：auto（按 JDBC URL 自动识别）/ mysql / kingbase / dm（T11-08）
+    vendor: auto
+  jwt:
+    secret: debt-audit-ai-platform-jwt-secret-key-2026-change-me-in-prod
+    expire-minutes: 120
+  report:
+    # 报告中文字体（TTF）；留空按内置候选自动探测
+    pdf-font-path: ""
+    # 电子签章服务地址；留空表示未接入，仅做正文摘要留痕
+    sign-url: ""
+    sign-key: ""
+    sign-timeout-ms: 3000
+  workflow:
+    # 单节点执行超时（毫秒）：超时取消剩余节点并终止运行，避免长任务长期占用执行线程
+    node-timeout-ms: 300000
+    # 异步试运行整体超时（毫秒）：超时中断执行线程并落库为失败
+    run-timeout-ms: 1800000
+    # 任务定时触发调度：默认关闭；开启后按参数 task.schedule.enabled 与 task.schedule.cron 扫描定时执行任务
+    task-schedule-enabled: ${WORKFLOW_TASK_SCHEDULE_ENABLED:false}
+    # 文件读取节点允许读取的本地根目录；留空表示仅允许 http/https 文件地址
+    file-root: ""
+  ai:
+    # 平台托管模型（接口文档 v1.6）；base-url 为空表示未接入，AI 试跑按本地规则兜底
+    base-url: ""
+    api-key: ""
+    # 默认供应商：deepseek / qwen；运行期可在「模型接入」页切换，数据库配置优先于此处
+    default-provider: ${AI_DEFAULT_PROVIDER:deepseek}
+    # 分供应商接入：地址与密钥支持环境变量注入，模型名可被页面配置覆盖
+    providers:
+      deepseek:
+        base-url: ${DEEPSEEK_BASE_URL:https://api.deepseek.com/v1}
+        api-key: ${DEEPSEEK_API_KEY:}
+        fast-model: ${DEEPSEEK_FAST_MODEL:deepseek-chat}
+        main-model: ${DEEPSEEK_MAIN_MODEL:deepseek-chat}
+        review-model: ${DEEPSEEK_REVIEW_MODEL:deepseek-reasoner}
+      qwen:
+        base-url: ${QWEN_BASE_URL:https://dashscope.aliyuncs.com/compatible-mode/v1}
+        api-key: ${QWEN_API_KEY:}
+        fast-model: ${QWEN_FAST_MODEL:qwen-turbo}
+        main-model: ${QWEN_MAIN_MODEL:qwen-plus}
+        review-model: ${QWEN_REVIEW_MODEL:qwen-max}
+    connect-timeout-ms: 5000
+    request-timeout-ms: 120000
+    stream-timeout-ms: 300000
+    fast-model: Qwen3.5
+    main-model: Qwen3-235B-A22B
+    review-model: DeepSeek-v4
+    max-tokens: 2400
+    temperature: 0.2
+    record-usage: true
+    # 配额与预算口径（厂商算力需求填报表 V4.1）：日 2.77 亿、月 5.54 亿 token，单项目约 65.99 万
+    quota:
+      daily-tokens: 277000000
+      monthly-tokens: 554000000
+      per-project-tokens: 659900
+      max-concurrency: 10
+      tpm: 210000
+      rpm: 22
+      # 成本折算单价（元/百万 token），0 表示未配置单价，看板显示“未配置”
+      cost-per-million-tokens: 0
+      throttle-threshold: 0.8
+      cooldown-seconds: 10
+      guard-enabled: true
+    # 文本相似度：bge-small-zh 语义通道 + 编辑距离兜底（T05-17）
+    similarity:
+      base-url: ""
+      api-key: ""
+      model: bge-small-zh
+      threshold: 0.82
+      timeout-ms: 3000
+      max-length: 2000
+    # 向量检索库（Milvus 2.4+ RESTful API）：未配置地址时知识库检索回落库表余弦
+    milvus:
+      base-url: ""
+      api-key: ""
+      collection: debt_audit_kb
+      dimension: 512
+      timeout-ms: 3000
+    # 解析小模型（2×910B 节点 vLLM）：文档分类 / 敏感词 / 多模态图表页
+    small-model:
+      base-url: ""
+      api-key: ""
+      classify-model: ERNIE-3.0-Tiny
+      sensitive-model: ERNIE-3.0-Tiny
+      multimodal-model: Qwen2.5-VL-3B
+      timeout-ms: 8000
+      confidence-threshold: 0.75
+    # 文档解析服务（T04-03/04/05/06/07）：独立 HTTP 服务，OCR / 版面 / 表格 / 印章一次返回
+    # base-url 为空表示未接入，解析任务走本地兜底并标注“非真实解析”；部署后仅填地址即切真实
+    parse:
+      base-url: ""
+      api-key: ""
+      timeout-ms: 30000
+      model: ""
+  security:
+    # 国密算法密钥（生产环境务必通过环境变量或密钥管理系统替换）
+    sm4-key: 0123456789abcdeffedcba9876543210
+    sm4-iv: 000102030405060708090a0b0c0d0e0f
+    sign-secret: debt-audit-ai-sign-secret-2026-change-me
+  open:
+    # 开放接口限流（T11-13）：auto 优先 Redis 分布式限流，Redis 不可用时降级进程内固定窗口
+    rate-limit:
+      mode: ${OPEN_API_RATE_LIMIT_MODE:auto}
+
+logging:
+  level:
+    cn.com.css: info

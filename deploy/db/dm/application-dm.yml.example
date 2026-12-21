@@ -1,0 +1,19 @@
+# 达梦 DM8 连接模板（T11-08）
+# 用法：复制为 application-dm.yml 到启动配置目录，或通过 --spring.config.additional-location 引入；
+# 数据库需由 DBA 按厂商文档开启 MySQL 兼容模式后再联调（LIMIT / CONCAT / GROUP_CONCAT 依赖该模式）。
+spring:
+  datasource:
+    url: jdbc:dm://127.0.0.1:5236?schema=DEBT_AUDIT
+    username: DEBT_AUDIT
+    password: CHANGE_ME
+    driver-class-name: dm.jdbc.driver.DmDriver
+  flyway:
+    # 现有迁移为 MySQL DDL，国产库先由 DTS 转换或 DBA 预建 schema，再按需开启版本管理
+    enabled: false
+app:
+  db:
+    vendor: dm
+
+# JDBC 驱动（DmJdbcDriver18.jar）获取方式：
+# 1) 优先使用达梦官方 Maven 坐标（如 com.dameng:DmJdbcDriver18，以现场仓库为准）；
+# 2) 或将驱动 jar 安装到本地仓库 / 构建镜像时 COPY 到 /app/lib 并加入 classpath。

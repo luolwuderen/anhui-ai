@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizAuditReportPdfMapper">
+    <update id="markExported">update biz_audit_report_pdf set export_count = coalesce(export_count, 0) + 1, last_export_time = now() where report_id = #{reportId}</update>
+
+    <select id="selectMeta">select id, report_id as reportId, pdf_sm3 as pdfSm3, pdf_size as pdfSize, content_sm3 as contentSm3, sign_mode as signMode, sign_no as signNo, sign_org as signOrg, sign_time as signTime, export_count as exportCount, last_export_time as lastExportTime from biz_audit_report_pdf where report_id = #{reportId} limit 1</select>
+</mapper>

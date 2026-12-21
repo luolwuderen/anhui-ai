@@ -1,0 +1,7 @@
+# 生产环境覆盖：由部署时 SPRING_PROFILES_ACTIVE=prod 激活
+# 数据库、JWT、国密与签名密钥由部署环境变量注入，不在此文件重复声明
+springdoc:
+  api-docs:
+    enabled: false
+  swagger-ui:
+    enabled: false

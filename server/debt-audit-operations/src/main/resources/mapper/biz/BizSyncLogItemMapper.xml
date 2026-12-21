@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizSyncLogItemMapper">
+    <select id="selectItemPage" resultType="cn.com.css.biz.dto.SyncLogItemVO">
+        select i.id, i.log_id as logId, l.batch_no as batchNo, l.direction, l.biz_type as bizType,
+        l.trigger_type as triggerType, i.project_id as projectId, i.project_code as projectCode,
+        i.project_name as projectName, i.project_batch as projectBatch, i.review_result as reviewResult,
+        i.status, i.message, l.start_time as startTime, l.end_time as endTime, i.create_time as createTime
+        from biz_sync_log_item i join biz_sync_log l on l.id = i.log_id
+        where 1 = 1
+        <if test="keyword != null and keyword != ''">
+            and (i.project_name like concat('%', #{keyword}, '%')
+            or i.project_code like concat('%', #{keyword}, '%')
+            or i.message like concat('%', #{keyword}, '%')
+            or l.batch_no like concat('%', #{keyword}, '%'))
+        </if>
+        <if test="batch != null and batch != ''"> and i.project_batch = #{batch}</if>
+        <if test="direction != null and direction != ''"> and l.direction = #{direction}</if>
+        <if test="status != null and status != ''"> and i.status = #{status}</if>
+        order by i.create_time desc, i.id desc
+    </select>
+
+    <select id="selectBatches" resultType="java.lang.String">
+        select distinct project_batch from biz_sync_log_item
+        where project_batch is not null and project_batch &lt;&gt; ''
+        order by project_batch desc
+    </select>
+</mapper>

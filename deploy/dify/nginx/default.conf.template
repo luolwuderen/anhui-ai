@@ -1,0 +1,140 @@
+# Please do not directly edit this file. Instead, modify the .env variables related to NGINX configuration.
+
+server {
+    listen ${NGINX_PORT};
+    server_name ${NGINX_SERVER_NAME};
+    resolver 127.0.0.11 valid=30s ipv6=off;
+
+# Dify Nginx 子路径路由片段（供 deploy/dify/start-dify.sh 注入 default.conf.template 的 server 块）
+# 说明：Dify Web 需按 NEXT_PUBLIC_BASE_PATH=/dify 构建，页面与静态资源才挂在 /dify 下；
+#       控制台/API 接口仍由 api:5001 提供，因此这里去掉 /dify 前缀再转发。
+    location /dify/console/api {
+      set $api_upstream api:5001;
+      rewrite ^/dify(/.*)$ $1 break;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    location /dify/api {
+      set $api_upstream api:5001;
+      rewrite ^/dify(/.*)$ $1 break;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    location /dify/v1 {
+      set $api_upstream api:5001;
+      rewrite ^/dify(/.*)$ $1 break;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    location /dify/files {
+      set $api_upstream api:5001;
+      rewrite ^/dify(/.*)$ $1 break;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    location /dify/e/ {
+      set $plugin_daemon_upstream plugin_daemon:5002;
+      rewrite ^/dify(/.*)$ $1 break;
+      proxy_pass http://$plugin_daemon_upstream;
+      proxy_set_header Dify-Hook-Url $scheme://$host$request_uri;
+      include proxy.conf;
+    }
+
+    location /dify/ {
+      set $web_upstream web:3000;
+      proxy_pass http://$web_upstream;
+      include proxy.conf;
+    }
+    location /console/api {
+      set $api_upstream api:5001;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    location /api {
+      set $api_upstream api:5001;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    location /socket.io/ {
+      set $socket_io_upstream ${NGINX_SOCKET_IO_UPSTREAM};
+      proxy_pass http://$socket_io_upstream;
+      include proxy.conf;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_cache_bypass $http_upgrade;
+    }
+
+    location /v1 {
+      set $api_upstream api:5001;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    location /openapi {
+      set $api_upstream api:5001;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    location /files {
+      set $api_upstream api:5001;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    location /e/ {
+      set $plugin_daemon_upstream plugin_daemon:5002;
+      proxy_pass http://$plugin_daemon_upstream;
+      proxy_set_header Dify-Hook-Url $scheme://$host$request_uri;
+      include proxy.conf;
+    }
+
+    location / {
+      set $web_upstream web:3000;
+      proxy_pass http://$web_upstream;
+      include proxy.conf;
+    }
+
+    location /mcp {
+      set $api_upstream api:5001;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    # OAuth discovery for MCP clients connecting to /mcp/knowledge (RFC 9728 and RFC 8414).
+    location /.well-known/oauth-protected-resource {
+      set $api_upstream api:5001;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    location /.well-known/oauth-authorization-server {
+      set $api_upstream api:5001;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    location /triggers {
+      set $api_upstream api:5001;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    location /callbacks/human-input/v2/im/ {
+      set $api_upstream api:5001;
+      proxy_pass http://$api_upstream;
+      include proxy.conf;
+    }
+
+    # placeholder for acme challenge location
+    ${ACME_CHALLENGE_LOCATION}
+
+    # placeholder for https config defined in https.conf.template
+    ${HTTPS_CONFIG}
+}

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizKbLibMapper">
+
+    <!-- 显式更新切片策略与参数，允许置空（沿用全局策略） -->
+    <update id="updateSliceStrategy">
+        UPDATE biz_kb_lib
+        SET slice_strategy = #{sliceStrategy},
+            slice_config = #{sliceConfig},
+            update_time = NOW()
+        WHERE id = #{id}
+    </update>
+
+</mapper>
