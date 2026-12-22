@@ -2,6 +2,7 @@ package cn.com.css.biz.controller;
 
 import cn.com.css.biz.dto.ReviewBatchRequest;
 import cn.com.css.biz.dto.ReviewDetailVO;
+import cn.com.css.biz.dto.ReviewFlowResultVO;
 import cn.com.css.biz.dto.ReviewItemConfirmRequest;
 import cn.com.css.biz.dto.ReviewProjectVO;
 import cn.com.css.biz.dto.ReviewSubmitRequest;
@@ -64,9 +65,9 @@ public class ReviewController {
     @PostMapping("/projects/{runProjectId}/submit")
     @AuditLog(module = "人工复核", action = "提交复核结论")
     @PreAuthorize("hasAuthority('review:handle')")
-    public Result<Void> submit(@PathVariable Long runProjectId, @RequestBody ReviewSubmitRequest request) {
-        reviewService.submit(runProjectId, request);
-        return Result.ok();
+    public Result<ReviewFlowResultVO> submit(@PathVariable Long runProjectId,
+                                             @RequestBody ReviewSubmitRequest request) {
+        return Result.ok(reviewService.submit(runProjectId, request));
     }
 
     @PostMapping("/batch")

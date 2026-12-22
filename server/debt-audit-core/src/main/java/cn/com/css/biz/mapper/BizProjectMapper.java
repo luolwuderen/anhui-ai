@@ -14,6 +14,8 @@ public interface BizProjectMapper extends BaseMapper<BizProject> {
     IPage<ProjectVO> selectProjectPage(IPage<ProjectVO> page,
                                        @Param("keyword") String keyword,
                                        @Param("region") String region,
+                                       @Param("regionCodes") List<String> regionCodes,
+                                       @Param("regionNames") List<String> regionNames,
                                        @Param("batch") String batch,
                                        @Param("unit") String unit,
                                        @Param("projectType") String projectType,

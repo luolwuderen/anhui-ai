@@ -33,6 +33,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -51,12 +52,17 @@ class ReviewServiceTest {
     private BizTaskRunProjectItemMapper itemMapper;
     @Mock
     private ReportService reportService;
+    @Mock
+    private cn.com.css.biz.mapper.BizProjectAssignmentMapper assignmentMapper;
+    @Mock
+    private cn.com.css.biz.service.AllocFlowService allocFlowService;
 
     private ReviewService service;
 
     @BeforeEach
     void setUp() {
-        service = new ReviewServiceImpl(taskService, runProjectMapper, itemMapper, reportService);
+        service = new ReviewServiceImpl(taskService, runProjectMapper, itemMapper, reportService,
+                assignmentMapper, allocFlowService);
         LoginUser user = new LoginUser(9L, "auditor", "张复核", 2L, List.of("AUDIT_ADMIN"), List.of());
         SecurityContextHolder.getContext()
                 .setAuthentication(new UsernamePasswordAuthenticationToken(user, null));
@@ -73,7 +79,7 @@ class ReviewServiceTest {
         ReviewTaskVO task = new ReviewTaskVO();
         task.setTaskId(2L);
         task.setRunId(7L);
-        when(runProjectMapper.selectReviewTasks()).thenReturn(List.of(task));
+        when(runProjectMapper.selectReviewTasks(null)).thenReturn(List.of(task));
 
         List<ReviewTaskVO> tasks = service.tasks();
 
@@ -87,7 +93,7 @@ class ReviewServiceTest {
 
         assertThat(result.getTotal()).isZero();
         assertThat(result.getRecords()).isEmpty();
-        verify(runProjectMapper, never()).selectReviewPage(any(), anyLong(), any(), any(), any());
+        verify(runProjectMapper, never()).selectReviewPage(any(), anyLong(), any(), any(), any(), any());
     }
 
     @Test
@@ -99,7 +105,7 @@ class ReviewServiceTest {
         Page<ReviewProjectVO> page = new Page<>(1, 10);
         page.setTotal(1);
         page.setRecords(List.of(row));
-        when(runProjectMapper.selectReviewPage(any(), eq(7L), eq("PENDING"), eq("PASS"), eq("城东")))
+        when(runProjectMapper.selectReviewPage(any(), eq(7L), eq("PENDING"), eq("PASS"), eq("城东"), isNull()))
                 .thenReturn(page);
 
         PageResult<ReviewProjectVO> result = service.page(new PageQuery(), 7L, "PENDING", "PASS", "城东");
@@ -225,7 +231,7 @@ class ReviewServiceTest {
 
         assertThatThrownBy(() -> service.submit(31L, request))
                 .isInstanceOf(BizException.class)
-                .hasMessageContaining("不通过项目必须录入确认意见");
+                .hasMessageContaining("退回补正项目必须录入");
     }
 
     @Test
@@ -251,6 +257,8 @@ class ReviewServiceTest {
         assertThat(saved.getConfirmedCount()).isEqualTo(2);
         assertThat(saved.getReviewerName()).isEqualTo("张复核");
         assertThat(saved.getReviewTime()).isNotNull();
+        verify(allocFlowService).onReviewCompleted(any(), eq("FAIL"),
+                eq("财政部门章为复印件，退回补充材料"), any());
     }
 
     @Test
@@ -264,6 +272,7 @@ class ReviewServiceTest {
 
         ReviewSubmitRequest request = new ReviewSubmitRequest();
         request.setResult("INSUFFICIENT");
+        request.setOpinion("收益测算依据不足，退回补充");
         service.submit(31L, request);
 
         ArgumentCaptor<BizTaskRunProject> captor = ArgumentCaptor.forClass(BizTaskRunProject.class);
@@ -281,7 +290,9 @@ class ReviewServiceTest {
         when(itemMapper.selectByRunProject(31L))
                 .thenReturn(List.of(itemOf(1L, 31L, "INSUFFICIENT", 1)));
 
-        service.submit(31L, new ReviewSubmitRequest());
+        ReviewSubmitRequest request = new ReviewSubmitRequest();
+        request.setOpinion("收益测算依据不足，退回补充");
+        service.submit(31L, request);
 
         ArgumentCaptor<BizTaskRunProject> captor = ArgumentCaptor.forClass(BizTaskRunProject.class);
         verify(runProjectMapper).updateById(captor.capture());
@@ -347,7 +358,7 @@ class ReviewServiceTest {
 
         assertThatThrownBy(() -> service.batch(request))
                 .isInstanceOf(BizException.class)
-                .hasMessageContaining("不通过项目必须录入确认意见");
+                .hasMessageContaining("退回补正项目必须录入");
     }
 
     @Test

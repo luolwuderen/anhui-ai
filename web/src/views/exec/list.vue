@@ -24,10 +24,14 @@
       <thead>
         <tr>
           <th rowspan="2">任务名称</th>
+          <th rowspan="2">区划</th>
           <th rowspan="2">项目数</th>
           <th rowspan="2">执行方式</th>
           <th rowspan="2">发布状态</th>
-          <th rowspan="2" title="执行作业状态：未执行 / 执行中 / 执行中断 / 执行完成">执行状态</th>
+          <th rowspan="2" title="执行进度：以最近一轮已产出审核结果的项目占比计算">执行进度</th>
+          <th rowspan="2">开始时间</th>
+          <th rowspan="2">结束时间</th>
+          <th rowspan="2">耗时</th>
           <th rowspan="2">当前轮次</th>
           <th colspan="3" style="text-align: center">上轮结果</th>
           <th colspan="3" style="text-align: center">人工复核情况</th>
@@ -45,13 +49,25 @@
       <tbody>
         <tr v-for="row in rows" :key="row.taskId">
           <td><b style="font-weight: 500">{{ row.name }}</b></td>
+          <td>{{ row.region || '—' }}</td>
           <td>{{ row.projectCount ?? 0 }}</td>
           <td>{{ modeText(row.execMode) }}</td>
           <td>
             <span class="tag" :class="publishTag(row.publishStatus)">{{ publishText(row.publishStatus) }}</span>
           </td>
           <td>
-            <span class="tag" :class="execTag(row.execStatus)">{{ execText(row.execStatus) }}</span>
+            <div class="exec-prog">
+              <div class="progress"><i :style="{ width: `${progressPercent(row)}%` }"></i></div>
+              <span class="exec-pct">{{ progressPercent(row) }}%</span>
+            </div>
+            <span class="exec-status-tag tag" :class="execTag(row.execStatus)">
+              {{ execText(row.execStatus) }}
+            </span>
+          </td>
+          <td class="time-cell">{{ formatDateTime(row.startTime) }}</td>
+          <td class="time-cell">{{ formatDateTime(row.endTime) }}</td>
+          <td>
+            <span :class="durationClass(row)">{{ durationText(row) }}</span>
           </td>
           <td>{{ row.roundNo ? `第${row.roundNo}轮` : '—' }}</td>
           <td class="num" style="color: #0f6e56">{{ resultText(row.passCount, row.resultCount) }}</td>
@@ -80,7 +96,7 @@
           </td>
         </tr>
         <tr v-if="!loading && !rows.length">
-          <td colspan="13" style="text-align: center; color: #9ca3af; padding: 18px">
+          <td colspan="17" style="text-align: center; color: #9ca3af; padding: 18px">
             暂无已发布的任务
           </td>
         </tr>
@@ -194,6 +210,57 @@ function resultText(value: number | null | undefined, resultCount: number | null
   return resultCount ? (value ?? 0) : '—'
 }
 
+function progressPercent(row: any) {
+  const value = Number(row.progress ?? 0)
+  if (!Number.isFinite(value)) {
+    return 0
+  }
+  return Math.max(0, Math.min(100, Math.round(value)))
+}
+
+function formatDateTime(value?: string | null) {
+  if (!value) {
+    return '—'
+  }
+  return String(value).replace('T', ' ').slice(0, 16)
+}
+
+function formatDuration(seconds?: number | null) {
+  if (seconds == null || seconds < 0) {
+    return ''
+  }
+  const hours = Math.floor(seconds / 3600)
+  const minutes = Math.floor((seconds % 3600) / 60)
+  if (hours > 0) {
+    return minutes > 0 ? `${hours} 小时 ${minutes} 分` : `${hours} 小时`
+  }
+  if (minutes > 0) {
+    return `${minutes} 分`
+  }
+  return `${seconds} 秒`
+}
+
+function durationText(row: any) {
+  if (row.execStatus === 'RUNNING') {
+    return '进行中'
+  }
+  if (row.execStatus === 'NOT_STARTED') {
+    return '—'
+  }
+  const duration = formatDuration(row.durationSeconds)
+  if (!duration) {
+    return row.execStatus === 'INTERRUPTED' ? '中断' : '—'
+  }
+  return row.execStatus === 'INTERRUPTED' ? `${duration}（中断）` : duration
+}
+
+function durationClass(row: any) {
+  if (row.execStatus === 'RUNNING') return 'duration-running'
+  if (row.execStatus === 'INTERRUPTED') return 'duration-interrupted'
+  if (row.execStatus === 'COMPLETED') return 'duration-done'
+  return 'duration-empty'
+}
+
 async function load() {
   loading.value = true
   try {
@@ -276,3 +343,71 @@ onMounted(async () => {
   await load()
 })
 </script>
+
+<style scoped>
+.exec-prog {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  white-space: nowrap;
+}
+
+.exec-prog .progress {
+  width: 82px;
+  flex: none;
+}
+
+.progress {
+  display: inline-block;
+  width: 110px;
+  height: 8px;
+  overflow: hidden;
+  border-radius: 999px;
+  background: #f1efe8;
+  vertical-align: middle;
+}
+
+.progress i {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: #1b7fb8;
+  transition: width 0.3s ease;
+}
+
+.exec-pct {
+  flex: none;
+  color: #4b5563;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.exec-status-tag {
+  margin-top: 5px;
+}
+
+.time-cell {
+  white-space: nowrap;
+  color: #4b5563;
+  font-variant-numeric: tabular-nums;
+}
+
+.duration-running {
+  color: #854f0b;
+  white-space: nowrap;
+}
+
+.duration-interrupted {
+  color: #a32d2d;
+  white-space: nowrap;
+}
+
+.duration-done {
+  color: #0f6e56;
+  white-space: nowrap;
+}
+
+.duration-empty {
+  color: #b4bcc8;
+}
+</style>

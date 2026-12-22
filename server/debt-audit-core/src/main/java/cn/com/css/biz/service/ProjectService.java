@@ -17,8 +17,8 @@ import java.util.List;
 
 public interface ProjectService {
 
-    PageResult<ProjectVO> page(PageQuery query, String keyword, String region, String batch,
-        String unit, String projectType, String fundField);
+    PageResult<ProjectVO> page(PageQuery query, String keyword, String region, String regionCode,
+        String batch, String unit, String projectType, String fundField);
 
     /**
      * 项目范围筛选项：区划、申报单位、批次、项目类型、资金投向领域均取自项目库。

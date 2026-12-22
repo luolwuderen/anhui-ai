@@ -35,6 +35,7 @@ import { useUserStore } from '@/stores/user'
 const draftRow = {
   id: 1,
   name: '2026年第5批次项目评审',
+  region: '瑶海区',
   publishStatus: 'DRAFT',
   execMode: 'MANUAL',
   projectCount: 0,
@@ -43,9 +44,12 @@ const draftRow = {
 const publishedRow = {
   id: 2,
   name: '2026年第3批次在建项目评审',
+  region: '省本级',
   publishStatus: 'PUBLISHED',
   execMode: 'AUTO',
   projectCount: 25,
+  addedCount: 3,
+  removedCount: 0,
   execRound: '第2轮（执行中）'
 }
 
@@ -113,6 +117,7 @@ describe('任务列表页（原型布局）', () => {
     ])
     expect(wrapper.findAll('th').map((item) => item.text())).toEqual([
       '任务名称',
+      '区划',
       '发布状态',
       '执行方式',
       '项目数',
@@ -120,6 +125,9 @@ describe('任务列表页（原型布局）', () => {
       '操作'
     ])
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
+    expect(wrapper.text()).toContain('瑶海区')
+    expect(wrapper.text()).toContain('省本级')
+    expect(wrapper.text()).toContain('▲3')
     expect(wrapper.text()).toContain('手动执行')
     expect(wrapper.text()).toContain('第2轮（执行中）')
     expect(wrapper.find('.pager').text()).toContain('共 2 条')

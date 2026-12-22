@@ -6,16 +6,26 @@ import cn.com.css.biz.dto.SaveTaskRequest;
 import cn.com.css.biz.dto.TaskDetailVO;
 import cn.com.css.biz.dto.TaskVO;
 import cn.com.css.biz.entity.BizProject;
+import cn.com.css.biz.entity.BizProjectAssignment;
+import cn.com.css.biz.entity.BizProjectFlowLog;
 import cn.com.css.biz.entity.BizTask;
+import cn.com.css.biz.entity.BizTaskRun;
+import cn.com.css.biz.entity.BizTaskRunProject;
+import cn.com.css.biz.mapper.BizProjectAssignmentMapper;
+import cn.com.css.biz.mapper.BizProjectFlowLogMapper;
 import cn.com.css.biz.mapper.BizProjectMapper;
 import cn.com.css.biz.mapper.BizTaskMapper;
 import cn.com.css.biz.mapper.BizTaskProjectMapper;
+import cn.com.css.biz.mapper.BizTaskRunMapper;
+import cn.com.css.biz.mapper.BizTaskRunProjectMapper;
 import cn.com.css.biz.service.TaskService;
 import cn.com.css.biz.service.TaskWorkflowGateway;
 import cn.com.css.common.api.PageQuery;
 import cn.com.css.common.api.PageResult;
 import cn.com.css.common.exception.BizException;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -26,24 +36,33 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
 public class TaskServiceImpl implements TaskService {
 
     private static final String EXEC_STATUS_NOT_STARTED = "NOT_STARTED";
+    private static final ObjectMapper CONFIG_MAPPER = new ObjectMapper();
 
     private final BizTaskMapper taskMapper;
     private final BizProjectMapper projectMapper;
     private final BizTaskProjectMapper taskProjectMapper;
+    private final BizTaskRunMapper taskRunMapper;
+    private final BizTaskRunProjectMapper taskRunProjectMapper;
+    private final BizProjectAssignmentMapper assignmentMapper;
+    private final BizProjectFlowLogMapper flowLogMapper;
     private final ObjectProvider<TaskWorkflowGateway> workflowGateway;
 
     @Override
     public PageResult<TaskVO> page(PageQuery query, String keyword, String publishStatus) {
         Page<TaskVO> page = new Page<>(query.safePageNum(), query.safePageSize());
         IPage<TaskVO> result = taskMapper.selectTaskPage(page, keyword, publishStatus);
+        result.getRecords().forEach(this::fillListMetadata);
         return PageResult.of(result.getTotal(), result.getRecords());
     }
 
@@ -121,6 +140,7 @@ public class TaskServiceImpl implements TaskService {
             taskMapper.updateById(bind);
         }
 
+        reconcileAssignmentsOnUpdate(id, projectIds, request.getConfigJson());
         taskProjectMapper.deleteByTaskId(id);
         bindProjects(id, projectIds);
     }
@@ -154,6 +174,10 @@ public class TaskServiceImpl implements TaskService {
         if (BizTask.STATUS_PUBLISHED.equals(task.getPublishStatus())) {
             throw new BizException("已发布任务需先停用后才能删除");
         }
+        assignmentMapper.delete(new LambdaQueryWrapper<BizProjectAssignment>()
+                .eq(BizProjectAssignment::getTaskId, id));
+        flowLogMapper.delete(new LambdaQueryWrapper<BizProjectFlowLog>()
+                .eq(BizProjectFlowLog::getTaskId, id));
         taskProjectMapper.deleteByTaskId(id);
         taskMapper.deleteById(id);
     }
@@ -187,6 +211,60 @@ public class TaskServiceImpl implements TaskService {
         return task;
     }
 
+    private void reconcileAssignmentsOnUpdate(Long taskId, List<Long> newProjectIds,
+                                               String configJson) {
+        Set<Long> nextIds = new HashSet<>(newProjectIds);
+        List<BizProjectAssignment> assignments = assignmentMapper.selectList(
+                new LambdaQueryWrapper<BizProjectAssignment>()
+                        .eq(BizProjectAssignment::getTaskId, taskId));
+        LoginUser operator = CurrentUserHolder.get();
+
+        for (BizProjectAssignment assignment : assignments) {
+            if (nextIds.contains(assignment.getProjectId())) {
+                continue;
+            }
+            BizProjectFlowLog log = new BizProjectFlowLog();
+            log.setTaskId(taskId);
+            log.setProjectId(assignment.getProjectId());
+            log.setAction(BizProjectFlowLog.ACTION_PROJECT_REMOVED);
+            log.setFromAssigneeId(assignment.getAssigneeId());
+            log.setFromAssigneeName(assignment.getAssigneeName());
+            log.setRegionCode(assignment.getRegionCode());
+            log.setRegionName(assignment.getRegionName());
+            log.setComment("任务项目清单调整，该项目被移出");
+            if (operator != null) {
+                log.setOperatorId(operator.getUserId());
+                log.setOperatorName(operator.getRealName());
+            }
+            flowLogMapper.insert(log);
+            assignmentMapper.deleteById(assignment.getId());
+        }
+
+        String auditTier = resolveAuditTier(configJson);
+        List<BizProject> projects = newProjectIds.isEmpty() ? List.of()
+                : projectMapper.selectBatchIds(newProjectIds);
+        for (BizProject project : projects) {
+            assignmentMapper.update(null, new LambdaUpdateWrapper<BizProjectAssignment>()
+                    .eq(BizProjectAssignment::getTaskId, taskId)
+                    .eq(BizProjectAssignment::getProjectId, project.getId())
+                    .set(BizProjectAssignment::getAuditTier, auditTier)
+                    .set(BizProjectAssignment::getRegionCode, project.getRegionCode())
+                    .set(BizProjectAssignment::getRegionName, project.getRegion()));
+        }
+    }
+
+    private String resolveAuditTier(String configJson) {
+        if (configJson == null || configJson.isBlank()) {
+            return "CITY";
+        }
+        try {
+            String tier = CONFIG_MAPPER.readTree(configJson).path("auditTier").asText("CITY");
+            return "PROVINCE".equalsIgnoreCase(tier) ? "PROVINCE" : "CITY";
+        } catch (Exception ignored) {
+            return "CITY";
+        }
+    }
+
     private void bindProjects(Long taskId, List<Long> projectIds) {
         if (!projectIds.isEmpty()) {
             taskProjectMapper.insertBatch(taskId, projectIds);
@@ -209,6 +287,50 @@ public class TaskServiceImpl implements TaskService {
             throw new BizException(reason);
         }
         return workflowId;
+    }
+
+    /**
+     * 列表扩展字段均来自既有配置和执行记录，不写入原型演示用的固定增减数。
+     */
+    private void fillListMetadata(TaskVO vo) {
+        JsonNode config = readConfig(vo.getConfigJson());
+        if (config != null) {
+            vo.setRegion(textOrNull(config.path("scope").path("region")));
+            vo.setRegionCode(textOrNull(config.path("scope").path("regionCode")));
+            vo.setAuditTier(textOrNull(config.path("auditTier")));
+        }
+
+        BizTaskRun latestRun = taskRunMapper.selectLatest(vo.getId());
+        if (latestRun == null || latestRun.getId() == null) {
+            return;
+        }
+
+        Set<Long> currentIds = new HashSet<>(taskProjectMapper.selectProjectIds(vo.getId()));
+        Set<Long> lastRunIds = taskRunProjectMapper.selectByRunId(latestRun.getId()).stream()
+                .map(BizTaskRunProject::getProjectId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        vo.setAddedCount((int) currentIds.stream().filter(id -> !lastRunIds.contains(id)).count());
+        vo.setRemovedCount((int) lastRunIds.stream().filter(id -> !currentIds.contains(id)).count());
+    }
+
+    private JsonNode readConfig(String configJson) {
+        if (configJson == null || configJson.isBlank()) {
+            return null;
+        }
+        try {
+            return CONFIG_MAPPER.readTree(configJson);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private String textOrNull(JsonNode node) {
+        if (node == null || node.isMissingNode() || node.isNull()) {
+            return null;
+        }
+        String text = node.asText();
+        return text == null || text.isBlank() ? null : text.trim();
     }
 
     private List<Long> normalizeIds(List<Long> ids) {

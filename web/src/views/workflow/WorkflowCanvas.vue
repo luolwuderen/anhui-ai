@@ -281,7 +281,7 @@
                 :disabled="readonly"
                 @change="onBoolConfig('outputConclusion', $event)"
               />
-              <span>结构化结论数据（回传债务模块）</span>
+              <span>结构化结论数据（回传中间库）</span>
             </label>
             <label class="chk">
               <input

@@ -46,6 +46,8 @@ class ProjectServiceOptionsTest {
     private BizTaskProjectMapper taskProjectMapper;
     @Mock
     private ProjectExcelParser excelParser;
+    @Mock
+    private RegionService regionService;
 
     @Test
     @DisplayName("项目筛选项按字段去重并过滤空值，保持库中顺序")
@@ -82,7 +84,7 @@ class ProjectServiceOptionsTest {
 
     private ProjectService service() {
         return new ProjectServiceImpl(projectMapper, candidateMapper, archiveMapper, approvalMapper, incomeMapper,
-                declareMapper, recordMapper, fileMapper, taskProjectMapper, excelParser);
+                declareMapper, recordMapper, fileMapper, taskProjectMapper, excelParser, regionService);
     }
 
     private BizProject project(String region, String unit, String batch, String projectType, String fundField) {

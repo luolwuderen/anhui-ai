@@ -17,6 +17,7 @@ public class BizProjectCandidate {
     private String projectCode;
     private String projectName;
     private String region;
+    private String regionCode;
     private String batch;
     private String unit;
     private String projectType;

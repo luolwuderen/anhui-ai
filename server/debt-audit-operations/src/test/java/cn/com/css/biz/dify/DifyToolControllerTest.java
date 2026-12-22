@@ -108,7 +108,7 @@ class DifyToolControllerTest {
                 "new-token", "old-token");
         when(configProvider.current()).thenReturn(config);
         when(projectService.page(any(PageQuery.class), isNull(), isNull(), isNull(),
-                isNull(), isNull(), isNull())).thenReturn(PageResult.of(0, List.of()));
+                isNull(), isNull(), isNull(), isNull())).thenReturn(PageResult.of(0, List.of()));
 
         ResponseEntity<Object> response = controller.projects(null, 1, 10, "old-token", null);
 
@@ -126,7 +126,7 @@ class DifyToolControllerTest {
         project.setProjectName("示例项目");
         project.setApplyAmount(new BigDecimal("1200.00"));
         when(projectService.page(any(PageQuery.class), eq("P-2026"), isNull(), isNull(),
-                isNull(), isNull(), isNull())).thenReturn(PageResult.of(1, List.of(project)));
+                isNull(), isNull(), isNull(), isNull())).thenReturn(PageResult.of(1, List.of(project)));
 
         ResponseEntity<Object> response = controller.projects("P-2026", 1, 10, "secret-token", null);
 

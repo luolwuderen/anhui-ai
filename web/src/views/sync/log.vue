@@ -2,12 +2,12 @@
   <div class="page">
     <div class="card">
       <h3>
-        与一体化债务管理模块数据对接
+        中间库数据交换与结果回传
         <button v-perm="'sync:config'" class="btn ghost small" style="margin-left: auto" @click="openConfig">
           对接配置
         </button>
         <button v-perm="'sync:pull'" class="btn primary small" :disabled="pulling" @click="doPull">
-          {{ pulling ? '抽取中…' : '立即抽取' }}
+          {{ pulling ? '同步中…' : '从中间库同步' }}
         </button>
         <button v-perm="'sync:push'" class="btn ghost small" :disabled="pushing" @click="doPush">
           {{ pushing ? '回传中…' : '立即回传' }}
@@ -23,13 +23,21 @@
       </h3>
 
       <div class="sync-line">
-        <div class="sync-box" style="background: #0f6e56">一体化债务管理模块</div>
+        <div class="sync-box" style="background: #8a6d3b">
+          一体化系统<span>区县申报 / 上报地市</span>
+        </div>
         <div class="sync-arrow">➜</div>
-        <div class="sync-box" style="background: #185fa5">数据抽取与转换</div>
+        <div class="sync-box" style="background: #1f7a8c">
+          中间库<span>归集上报项目数据</span>
+        </div>
         <div class="sync-arrow">➜</div>
-        <div class="sync-box" style="background: #534ab7">AI 智能体自动执行</div>
+        <div class="sync-box" style="background: #1b7fb8">
+          智能审核系统<span>地市审核 / 省厅审核</span>
+        </div>
         <div class="sync-arrow">➜</div>
-        <div class="sync-box" style="background: #993556">评审结果回传</div>
+        <div class="sync-box" style="background: #993556">
+          结果回传<span>中间库 → 一体化系统</span>
+        </div>
       </div>
 
       <div class="sync-meta">
@@ -53,8 +61,8 @@
         </select>
         <select v-model="query.direction" class="sync-select" style="width: 146px" @change="search">
           <option value="">全部方向</option>
-          <option value="INBOUND">抽取 → 智能体</option>
-          <option value="OUTBOUND">智能体 → 回传</option>
+          <option value="INBOUND">中间库 → 智能审核（获取上报项目）</option>
+          <option value="OUTBOUND">智能审核 → 回传（上报 / 回传一体化）</option>
         </select>
         <select v-model="query.status" class="sync-select" style="width: 120px" @change="search">
           <option value="">全部状态</option>
@@ -308,11 +316,11 @@ function cursorText(bizType: string) {
 }
 
 function directionText(value?: string) {
-  return value === 'INBOUND' ? '抽取 → 智能体' : value === 'OUTBOUND' ? '智能体 → 回传' : '—'
+  return value === 'INBOUND' ? '中间库 → 智能审核' : value === 'OUTBOUND' ? '审核结果回传' : '—'
 }
 
 function bizTypeText(value?: string) {
-  return value === 'PROJECT_REVIEW' ? '待评审项目' : value === 'REVIEW_RESULT' ? '评审结果' : '—'
+  return value === 'PROJECT_REVIEW' ? '上报项目获取' : value === 'REVIEW_RESULT' ? '审核结果回传' : '—'
 }
 
 function triggerText(value?: string) {
@@ -459,6 +467,13 @@ onMounted(() => {
 </script>
 
 <style scoped>
+.sync-box span {
+  display: block;
+  margin-top: 4px;
+  font-size: 11px;
+  opacity: 0.88;
+}
+
 .sync-meta {
   display: flex;
   flex-wrap: wrap;

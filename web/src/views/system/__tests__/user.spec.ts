@@ -22,6 +22,11 @@ const mocks = vi.hoisted(() => ({
   deleteDept: vi.fn()
 }))
 
+const allocMocks = vi.hoisted(() => ({
+  fetchReviewerRegions: vi.fn(),
+  saveReviewerRegions: vi.fn()
+}))
+
 const feedback = vi.hoisted(() => ({
   success: vi.fn(),
   warning: vi.fn(),
@@ -32,6 +37,11 @@ const feedback = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/system', () => mocks)
+
+vi.mock('@/api/alloc', () => ({
+  fetchReviewerRegions: allocMocks.fetchReviewerRegions,
+  saveReviewerRegions: allocMocks.saveReviewerRegions
+}))
 
 vi.mock('element-plus', async (importOriginal) => {
   const actual = await importOriginal<typeof import('element-plus')>()
@@ -139,6 +149,8 @@ beforeEach(() => {
   mocks.createDept.mockResolvedValue({})
   mocks.updateDept.mockResolvedValue({})
   mocks.deleteDept.mockResolvedValue({})
+  allocMocks.fetchReviewerRegions.mockResolvedValue([])
+  allocMocks.saveReviewerRegions.mockResolvedValue(undefined)
   feedback.confirm.mockResolvedValue('confirm')
   feedback.prompt.mockResolvedValue({ value: '本人申请' })
 })
@@ -147,7 +159,8 @@ function mountPage(): VueWrapper {
   return mount(UserPage, {
     global: {
       plugins: [ElementPlus],
-      directives: { perm: () => undefined }
+      directives: { perm: () => undefined },
+      stubs: { RegionMultiSelect: { template: '<div class="region-multi-stub" />' } }
     },
     attachTo: document.body
   })
@@ -240,6 +253,29 @@ describe('用户管理页', () => {
     const usernameInput = wrapper.find('.modal input[placeholder="如 zhaolei"]')
     expect((usernameInput.element as HTMLInputElement).value).toBe('liqiang')
     expect(usernameInput.attributes('disabled')).toBeDefined()
+  })
+
+  it('编辑非保护账号时加载并保存审核区划授权', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    allocMocks.fetchReviewerRegions.mockResolvedValueOnce([
+      { regionCode: '340100', reviewerTier: 'CITY', regionName: '合肥市' }
+    ])
+    await buttonIn(rowOf(wrapper, 'liqiang'), '编辑')!.trigger('click')
+    await flushPromises()
+
+    expect(allocMocks.fetchReviewerRegions).toHaveBeenCalledWith(2)
+    const saveButton = wrapper
+      .findAll('.modal-foot button')
+      .find((button) => button.text().includes('保存'))!
+    await saveButton.trigger('click')
+    await flushPromises()
+
+    expect(mocks.updateUser).toHaveBeenCalled()
+    expect(allocMocks.saveReviewerRegions).toHaveBeenCalledWith(2, [
+      { regionCode: '340100', reviewerTier: 'CITY' }
+    ])
   })
 
   it('删除按钮仅对待授权账号开放', async () => {

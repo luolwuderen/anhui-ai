@@ -110,21 +110,22 @@ describe('数据对接同步日志页', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(wrapper.text()).toContain('一体化债务管理模块')
+    expect(wrapper.text()).toContain('中间库数据交换与结果回传')
+    expect(wrapper.text()).toContain('一体化系统')
     expect(wrapper.text()).toContain('2026-11-12 16:30:00')
     expect(wrapper.text()).toContain('待抽取候选：3')
     expect(wrapper.text()).toContain('待回传结果：1')
     expect(wrapper.text()).toContain('失败待重推：2')
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
-    expect(wrapper.text()).toContain('抽取 → 智能体')
+    expect(wrapper.text()).toContain('中间库 → 智能审核')
     expect(wrapper.text()).toContain('部分成功')
   })
 
-  it('立即抽取后刷新概览与日志', async () => {
+  it('从中间库同步后刷新概览与日志', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    await buttonWithText(wrapper, '立即抽取').trigger('click')
+    await buttonWithText(wrapper, '从中间库同步').trigger('click')
     await flushPromises()
 
     expect(mocks.pullSync).toHaveBeenCalledTimes(1)

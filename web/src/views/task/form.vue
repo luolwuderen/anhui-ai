@@ -16,13 +16,25 @@
           <input ref="nameInput" v-model="form.name" placeholder="如：2026年第5批次项目评审" />
         </div>
         <div class="field">
-          <label>执行工作流</label>
+          <label>审核层级<em>*</em></label>
+          <select v-model="form.auditTier">
+            <option v-for="item in auditTierOptions" :key="item.code" :value="item.code">
+              {{ item.name }}
+            </option>
+          </select>
+        </div>
+        <div class="field">
+          <label>评审流程</label>
           <select v-model="form.workflowId">
             <option :value="null">未绑定（内置执行器）</option>
             <option v-for="item in workflowOptions" :key="item.id" :value="item.id">
               {{ item.name }}{{ item.status === 'ENABLED' ? '' : '（未启用）' }}
             </option>
           </select>
+        </div>
+        <div class="field">
+          <label>数据来源</label>
+          <input :value="MIDDLE_DB_SOURCE" readonly style="background: #f8fafc; color: #6b7280" />
         </div>
       </div>
       <div class="field">
@@ -138,10 +150,11 @@
         <div class="wz-grid">
           <label>
             <span>区划<em>*</em></span>
-            <select v-model="scope.region">
-              <option value="">请选择区划</option>
-              <option v-for="item in regionOptions" :key="item" :value="item">{{ item }}</option>
-            </select>
+            <RegionSelect
+              v-model="scope.regionCode"
+              :fallback-label="scope.region"
+              @select="onRegionSelect"
+            />
           </label>
           <label>
             <span>发行申报批次 / 需求申报批次</span>
@@ -158,9 +171,9 @@
             </select>
           </label>
           <label>
-            <span>资金投向领域<em>*</em></span>
+            <span>资金投向领域</span>
             <select v-model="scope.fundField">
-              <option value="">请选择资金投向领域</option>
+              <option value="">全部投向领域</option>
               <option v-for="item in fundFieldOptions" :key="item" :value="item">{{ item }}</option>
             </select>
           </label>
@@ -373,6 +386,7 @@ import { deleteProjects } from '@/api/project'
 import { fetchDicts } from '@/api/system'
 import ProjectArchiveModal from '@/components/ProjectArchiveModal.vue'
 import ProjectImportModal from '@/components/ProjectImportModal.vue'
+import RegionSelect from '@/components/RegionSelect.vue'
 import { dictItems, toDictCode, type DictItem, type DictMap } from '@/utils/dict'
 import { toast } from '@/utils/feedback'
 
@@ -384,8 +398,11 @@ const nameInput = ref<HTMLInputElement | null>(null)
 const saving = ref(false)
 const projMode = ref<'cond' | 'import'>('cond')
 
+const MIDDLE_DB_SOURCE = '中间库（区县上报 / 地市上报项目数据）'
+
 const form = reactive({
   name: '',
+  auditTier: 'CITY',
   workflowId: null as number | null,
   desc: '',
   exec: '',
@@ -414,6 +431,7 @@ const projectOptions = reactive({
 })
 
 const execModes = computed(() => dictItems(dicts.value, 'task_exec_mode'))
+const auditTierOptions = computed(() => dictItems(dicts.value, 'task_audit_tier'))
 const triggerOptions = computed(() => dictItems(dicts.value, 'task_trigger_event'))
 const delayOptions = computed(() => dictItems(dicts.value, 'task_trigger_delay'))
 const retryOptions = computed(() => dictItems(dicts.value, 'task_retry_policy'))
@@ -421,7 +439,6 @@ const freqOptions = computed(() => dictItems(dicts.value, 'task_exec_freq'))
 const weekOptions = computed(() => dictItems(dicts.value, 'task_exec_weekday'))
 const dayOptions = computed(() => dictItems(dicts.value, 'task_exec_monthday'))
 const missOptions = computed(() => dictItems(dicts.value, 'task_miss_policy'))
-const regionOptions = computed(() => projectOptions.regions)
 const unitOptions = computed(() => projectOptions.units)
 const batchOptions = computed(() => projectOptions.batches)
 const projectTypeOptions = computed(() => projectOptions.projectTypes)
@@ -429,6 +446,8 @@ const fundFieldOptions = computed(() => projectOptions.fundFields)
 
 const scope = reactive({
   region: '',
+  regionCode: '',
+  regionPath: '',
   batch: '',
   projectType: '',
   fundField: '',
@@ -461,6 +480,7 @@ async function loadDicts() {
   try {
     dicts.value = await fetchDicts([
       'task_exec_mode',
+      'task_audit_tier',
       'task_trigger_event',
       'task_trigger_delay',
       'task_retry_policy',
@@ -510,6 +530,17 @@ function applyDictDefaults() {
   form.week = form.week || firstCode(weekOptions.value)
   form.day = form.day || firstCode(dayOptions.value)
   form.miss = form.miss || firstCode(missOptions.value)
+}
+
+function onRegionSelect(payload: { code: string; name: string; path: string } | null) {
+  if (payload) {
+    scope.region = payload.name
+    scope.regionPath = payload.path
+  } else {
+    scope.region = ''
+    scope.regionCode = ''
+    scope.regionPath = ''
+  }
 }
 
 function setProjMode(mode: 'cond' | 'import') {
@@ -655,6 +686,7 @@ async function loadDetail() {
   if (detail.configJson) {
     try {
       const config = JSON.parse(detail.configJson)
+      form.auditTier = config.auditTier || 'CITY'
       form.exec = toDictCode(execModes.value, config.exec) || form.exec
       form.trigger = toDictCode(triggerOptions.value, config.trigger) || form.trigger
       form.delay = toDictCode(delayOptions.value, config.delay) || form.delay
@@ -692,16 +724,13 @@ async function save() {
 
   let projectIds: number[] = []
   if (projMode.value === 'cond') {
-    if (!scope.region) {
+    if (!scope.regionCode && !scope.region) {
       toast('区划为必录项，请选择区划', 'err')
-      return
-    }
-    if (!scope.fundField) {
-      toast('资金投向领域为必录项，请选择资金投向领域', 'err')
       return
     }
     const data = await fetchProjects({
       region: scope.region,
+      regionCode: scope.regionCode,
       batch: scope.batch,
       unit: scope.unit,
       projectType: scope.projectType,
@@ -727,6 +756,8 @@ async function save() {
       workflowId: form.workflowId,
       remark: form.desc,
       configJson: JSON.stringify({
+        auditTier: form.auditTier,
+        dataSource: 'MIDDLE_DB',
         exec: form.exec,
         trigger: form.trigger,
         delay: form.delay,

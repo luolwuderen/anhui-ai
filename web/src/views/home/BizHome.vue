@@ -14,7 +14,7 @@
         <div class="hs-n amber" title="查看待审核项目明细" @click.stop="openStat('pend')">
           {{ overview ? overview.pendingProjectCount : '—' }}
         </div>
-        <div class="hs-s">债务模块状态为「待审核」</div>
+        <div class="hs-s">中间库项目状态为「待审核」</div>
       </div>
 
       <div class="hm-stat" title="点击查看按批次的项目分布" @click="goTask">
@@ -199,7 +199,7 @@
               </tbody>
             </table>
             <div class="stat-note">
-              数据来源：一体化债务模块，状态为「待审核」。可在「新建任务」页的项目范围中批量选取这些项目纳入评审。
+              数据来源：中间库，状态为「待审核」。可在「新建任务」页的项目范围中批量选取这些项目纳入评审。
             </div>
           </template>
 
@@ -451,12 +451,12 @@ const todoCount = computed(() => {
 })
 const reviewHint = computed(() => {
   if (!overview.value) {
-    return 'AI 初审已完成并同步至债务模块，需经办人员确认结论与调整意见'
+    return 'AI 初审已完成并同步至中间库，需审核人员确认结论与调整意见'
   }
   const doing = overview.value.doingReviewCount
   const pending = overview.value.pendingReviewCount
   const prefix = doing > 0 ? `待开始 ${pending} 个、复核中 ${doing} 个；` : ''
-  return `${prefix}AI 初审已完成并同步至债务模块，需经办人员确认结论与调整意见`
+  return `${prefix}AI 初审已完成并同步至中间库，需审核人员确认结论与调整意见`
 })
 const untaskedHint = computed(() => {
   if (!overview.value) {

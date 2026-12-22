@@ -26,6 +26,7 @@ import cn.com.css.biz.mapper.BizProjectRecordMapper;
 import cn.com.css.biz.mapper.BizTaskProjectMapper;
 import cn.com.css.biz.service.ProjectExcelParser;
 import cn.com.css.biz.service.ProjectService;
+import cn.com.css.biz.service.RegionService;
 import cn.com.css.common.api.PageQuery;
 import cn.com.css.common.api.PageResult;
 import cn.com.css.common.exception.BizException;
@@ -36,6 +37,7 @@ import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
@@ -58,13 +60,35 @@ public class ProjectServiceImpl implements ProjectService {
     private final BizProjectFileMapper fileMapper;
     private final BizTaskProjectMapper taskProjectMapper;
     private final ProjectExcelParser excelParser;
+    private final RegionService regionService;
 
     @Override
-    public PageResult<ProjectVO> page(PageQuery query, String keyword, String region, String batch,
-                                      String unit, String projectType, String fundField) {
+    public PageResult<ProjectVO> page(PageQuery query, String keyword, String region, String regionCode,
+                                      String batch, String unit, String projectType, String fundField) {
         Page<ProjectVO> page = new Page<>(query.safePageNum(), query.safePageSize());
-        IPage<ProjectVO> result = projectMapper.selectProjectPage(page, keyword, region, batch, unit, projectType, fundField);
+        RegionScope scope = resolveRegionScope(region, regionCode);
+        IPage<ProjectVO> result = projectMapper.selectProjectPage(page, keyword, region,
+                scope.codes(), scope.names(), batch, unit, projectType, fundField);
         return PageResult.of(result.getTotal(), result.getRecords());
+    }
+
+    private RegionScope resolveRegionScope(String region, String regionCode) {
+        String code = StringUtils.hasText(regionCode) ? regionCode.trim() : null;
+        if (code == null && StringUtils.hasText(region)) {
+            code = regionService.resolveCode(region, null);
+        }
+        if (code == null) {
+            return new RegionScope(null, null);
+        }
+        List<String> codes = regionService.scopeCodes(code);
+        List<String> names = regionService.scopeNames(code);
+        if (names.isEmpty()) {
+            return new RegionScope(null, null);
+        }
+        return new RegionScope(codes, names);
+    }
+
+    private record RegionScope(List<String> codes, List<String> names) {
     }
 
     @Override
@@ -154,6 +178,14 @@ public class ProjectServiceImpl implements ProjectService {
             project.setProjectCode(code);
             project.setProjectName(row.getProjectName());
             project.setRegion(row.getRegion());
+            String regionCode = null;
+            if (StringUtils.hasText(row.getRegionCode())) {
+                regionCode = regionService.resolveCode(row.getRegionCode(), code);
+            }
+            if (regionCode == null) {
+                regionCode = regionService.resolveCode(row.getRegion(), code);
+            }
+            project.setRegionCode(regionCode);
             project.setBatch(row.getBatch());
             project.setUnit(row.getUnit());
             project.setProjectType(row.getProjectType());

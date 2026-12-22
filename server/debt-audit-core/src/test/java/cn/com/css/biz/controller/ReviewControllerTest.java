@@ -2,6 +2,7 @@ package cn.com.css.biz.controller;
 
 import cn.com.css.biz.dto.ReviewBatchRequest;
 import cn.com.css.biz.dto.ReviewDetailVO;
+import cn.com.css.biz.dto.ReviewFlowResultVO;
 import cn.com.css.biz.dto.ReviewItemConfirmRequest;
 import cn.com.css.biz.dto.ReviewItemVO;
 import cn.com.css.biz.dto.ReviewProjectVO;
@@ -111,7 +112,7 @@ class ReviewControllerTest {
         request.setResult("FAIL");
         request.setOpinion("盖章存疑");
 
-        Result<Void> result = controller.submit(31L, request);
+        Result<ReviewFlowResultVO> result = controller.submit(31L, request);
 
         assertThat(result.getCode()).isZero();
         verify(reviewService).submit(31L, request);

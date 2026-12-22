@@ -13,6 +13,7 @@ public class ReviewProjectVO {
     private Integer roundNo;
     private Long taskId;
     private String taskName;
+    private String auditTier;
     private Long projectId;
     private String projectCode;
     private String projectName;

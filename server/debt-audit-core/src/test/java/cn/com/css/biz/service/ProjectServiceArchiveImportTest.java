@@ -61,13 +61,15 @@ class ProjectServiceArchiveImportTest {
     private BizTaskProjectMapper taskProjectMapper;
     @Mock
     private ProjectExcelParser excelParser;
+    @Mock
+    private RegionService regionService;
 
     private ProjectService service;
 
     @BeforeEach
     void setUp() {
         service = new ProjectServiceImpl(projectMapper, candidateMapper, archiveMapper, approvalMapper, incomeMapper,
-                declareMapper, recordMapper, fileMapper, taskProjectMapper, excelParser);
+                declareMapper, recordMapper, fileMapper, taskProjectMapper, excelParser, regionService);
     }
 
     @Test

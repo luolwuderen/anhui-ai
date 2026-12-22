@@ -2,6 +2,11 @@
   <div class="card">
     <h3>
       任务列表
+      <span class="pml-legend">
+        <i class="up">▲</i>较上次执行新增待审核
+        <span class="sep"></span>
+        <i class="down">▼</i>项目被退回或移出本任务
+      </span>
     </h3>
 
     <div class="toolbar">
@@ -31,6 +36,7 @@
       <thead>
         <tr>
           <th>任务名称</th>
+          <th style="width: 150px">区划</th>
           <th>发布状态</th>
           <th>执行方式</th>
           <th>项目数</th>
@@ -41,13 +47,26 @@
       <tbody>
         <tr v-for="row in rows" :key="row.id">
           <td><b style="font-weight: 500">{{ row.name }}</b></td>
+          <td>{{ row.region || '—' }}</td>
           <td>
             <span class="tag" :class="row.publishStatus === 'PUBLISHED' ? 'green' : 'gray'">
               {{ statusText(row.publishStatus) }}
             </span>
           </td>
           <td>{{ modeText(row.execMode) }}</td>
-          <td>{{ row.projectCount ?? 0 }}</td>
+          <td>
+            {{ row.projectCount ?? 0 }}
+            <span
+              v-if="row.addedCount"
+              class="pdelta up"
+              title="较上次执行新增待审核项目"
+            >▲{{ row.addedCount }}</span>
+            <span
+              v-if="row.removedCount"
+              class="pdelta down"
+              title="项目被退回或移出本任务"
+            >▼{{ row.removedCount }}</span>
+          </td>
           <td class="round-cell">{{ row.execRound || '—' }}</td>
           <td>
             <template v-if="row.publishStatus === 'PUBLISHED'">
@@ -61,7 +80,7 @@
           </td>
         </tr>
         <tr v-if="!loading && !rows.length">
-          <td colspan="6" style="text-align: center; color: #9ca3af; padding: 18px">暂无任务</td>
+          <td colspan="7" style="text-align: center; color: #9ca3af; padding: 18px">暂无任务</td>
         </tr>
       </tbody>
     </table>

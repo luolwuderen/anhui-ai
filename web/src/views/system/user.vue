@@ -348,6 +348,10 @@
             <label>状态</label>
             <div class="readonly-box">{{ userForm.id ? statusText(userForm.status) : '待授权（建户后待授予角色）' }}</div>
           </div>
+          <div v-if="userForm.id && !userForm.protectedFlag" class="field region-field">
+            <label>审核区划</label>
+            <RegionMultiSelect v-model="reviewerRegions" />
+          </div>
         </div>
       </div>
       <div class="modal-foot">
@@ -431,6 +435,12 @@ import {
   updateUser,
   uploadDeptSeal
 } from '@/api/system'
+import RegionMultiSelect from '@/components/RegionMultiSelect.vue'
+import {
+  fetchReviewerRegions,
+  saveReviewerRegions,
+  type ReviewerRegion
+} from '@/api/alloc'
 
 interface OrgNode {
   id: number
@@ -469,8 +479,11 @@ const userForm = reactive({
   realName: '',
   deptId: undefined as any,
   phone: '',
-  status: 9
+  status: 9,
+  protectedFlag: 0
 })
+const reviewerRegions = ref<ReviewerRegion[]>([])
+const reviewerRegionsLoaded = ref(false)
 const saving = ref(false)
 
 const sealVisible = ref(false)
@@ -767,14 +780,25 @@ async function removeDept() {
   }
 }
 
-function openUserForm(row?: any) {
+async function openUserForm(row?: any) {
   userForm.id = row?.id
   userForm.username = row?.username || ''
   userForm.realName = row?.realName || ''
   userForm.deptId = row?.deptId || activeOrgId.value
   userForm.phone = row?.phone || ''
   userForm.status = row?.status ?? 9
+  userForm.protectedFlag = Number(row?.protectedFlag || 0)
+  reviewerRegions.value = []
+  reviewerRegionsLoaded.value = false
   userVisible.value = true
+  if (userForm.id && !userForm.protectedFlag) {
+    try {
+      reviewerRegions.value = await fetchReviewerRegions(userForm.id)
+      reviewerRegionsLoaded.value = true
+    } catch {
+      reviewerRegionsLoaded.value = false
+    }
+  }
 }
 
 async function submitUser() {
@@ -790,6 +814,15 @@ async function submitUser() {
         deptId: userForm.deptId,
         phone: userForm.phone.trim()
       })
+      if (!userForm.protectedFlag && reviewerRegionsLoaded.value) {
+        await saveReviewerRegions(
+          userForm.id,
+          reviewerRegions.value.map(({ regionCode, reviewerTier }) => ({
+            regionCode,
+            reviewerTier
+          }))
+        )
+      }
       ElMessage.success('账号资料已更新')
     } else {
       await createUser({
@@ -1322,6 +1355,10 @@ onMounted(async () => {
   color: #dc2626;
   font-style: normal;
   margin-left: 2px;
+}
+
+.region-field {
+  grid-column: 1 / -1;
 }
 
 .readonly-box {

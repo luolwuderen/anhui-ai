@@ -19,6 +19,8 @@ import cn.com.css.common.api.PageQuery;
 import cn.com.css.common.api.PageResult;
 import cn.com.css.common.exception.BizException;
 
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -28,6 +30,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.stereotype.Service;
 
+import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -39,6 +42,7 @@ import java.util.Map;
 public class TaskRunServiceImpl implements TaskRunService {
 
     private static final Logger log = LoggerFactory.getLogger(TaskRunService.class);
+    private static final ObjectMapper CONFIG_MAPPER = new ObjectMapper();
 
     private final TaskService taskService;
     private final BizTaskMapper taskMapper;
@@ -53,7 +57,7 @@ public class TaskRunServiceImpl implements TaskRunService {
     public PageResult<ExecTaskVO> page(PageQuery query, String keyword, String publishStatus, String execStatus) {
         Page<ExecTaskVO> page = new Page<>(query.safePageNum(), query.safePageSize());
         IPage<ExecTaskVO> result = taskMapper.selectExecPage(page, keyword, publishStatus, execStatus);
-        result.getRecords().forEach(this::fillReviewDefaults);
+        result.getRecords().forEach(this::enrichExecRow);
         return PageResult.of(result.getTotal(), result.getRecords());
     }
 
@@ -314,6 +318,54 @@ public class TaskRunServiceImpl implements TaskRunService {
             list.add(vo);
         }
         return list;
+    }
+
+    private void enrichExecRow(ExecTaskVO vo) {
+        fillReviewDefaults(vo);
+        parseTaskConfig(vo);
+
+        int total = vo.getProjectCount() == null ? 0 : vo.getProjectCount();
+        int finished = vo.getResultCount() == null ? 0 : vo.getResultCount();
+        vo.setProgress(total <= 0 ? 0 : Math.min(100, (int) Math.round(finished * 100.0 / total)));
+
+        if (vo.getRunId() == null) {
+            return;
+        }
+        BizTaskRun run = runMapper.selectById(vo.getRunId());
+        if (run == null) {
+            return;
+        }
+        vo.setStartTime(run.getStartTime());
+        vo.setEndTime(run.getEndTime());
+        if (run.getStartTime() != null && run.getEndTime() != null) {
+            vo.setDurationSeconds(Duration.between(run.getStartTime(), run.getEndTime()).getSeconds());
+        }
+        if (BizTaskRun.STATUS_COMPLETED.equals(run.getStatus())) {
+            vo.setProgress(100);
+        } else if (run.getTotalCount() != null && run.getTotalCount() > 0) {
+            vo.setProgress(Math.min(100,
+                    (int) Math.round(finished * 100.0 / run.getTotalCount())));
+        }
+    }
+
+    private void parseTaskConfig(ExecTaskVO vo) {
+        String configJson = vo.getConfigJson();
+        if (configJson == null || configJson.isBlank()) {
+            return;
+        }
+        try {
+            JsonNode config = CONFIG_MAPPER.readTree(configJson);
+            JsonNode region = config.path("scope").path("region");
+            if (!region.isMissingNode() && !region.isNull() && !region.asText().isBlank()) {
+                vo.setRegion(region.asText().trim());
+            }
+            JsonNode tier = config.path("auditTier");
+            if (!tier.isMissingNode() && !tier.isNull() && !tier.asText().isBlank()) {
+                vo.setAuditTier(tier.asText().trim());
+            }
+        } catch (Exception ignored) {
+            // 历史配置可能不是合法 JSON，列表只保留空区划，不影响执行监控。
+        }
     }
 
     private void fillReviewDefaults(ExecTaskVO vo) {

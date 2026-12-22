@@ -1,0 +1,183 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="cn.com.css.biz.mapper.BizProjectAssignmentMapper">
+
+    <sql id="taskTierExpression">
+        COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.config_json, '$.auditTier')), 'CITY')
+    </sql>
+
+    <sql id="taskTierExpressionOnLt">
+        COALESCE(JSON_UNQUOTE(JSON_EXTRACT(lt.config_json, '$.auditTier')), 'CITY')
+    </sql>
+
+    <sql id="flowStatusCase">
+        CASE
+            WHEN a.id IS NULL THEN 'PENDING'
+            WHEN a.flow_run_project_id = rp.id
+                 AND a.flow_status IN ('PROVINCE_REPORTED', 'RETURNED', 'REVIEW_DONE')
+                THEN a.flow_status
+            WHEN rp.id IS NULL OR rp.status IN ('PENDING', 'RUNNING') THEN 'AI_PENDING'
+            WHEN rp.review_status = 'DONE' AND rp.review_result = 'PASS'
+                 AND <include refid="taskTierExpression"/> = 'CITY'
+                THEN 'PROVINCE_REPORTED'
+            WHEN rp.review_status = 'DONE'
+                 AND rp.review_result IN ('FAIL', 'INSUFFICIENT')
+                THEN 'RETURNED'
+            WHEN rp.review_status = 'DONE' THEN 'REVIEW_DONE'
+            ELSE 'REVIEW_PENDING'
+        END
+    </sql>
+
+    <select id="selectAllocPage" resultType="cn.com.css.biz.dto.AllocProjectVO">
+        SELECT
+            tp.task_id AS taskId,
+            t.name AS taskName,
+            COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.config_json, '$.auditTier')), 'CITY') AS auditTier,
+            JSON_UNQUOTE(JSON_EXTRACT(t.config_json, '$.dataSource')) AS dataSource,
+            p.id AS projectId,
+            p.project_code AS projectCode,
+            p.project_name AS projectName,
+            p.region_code AS regionCode,
+            p.region AS regionName,
+            p.unit,
+            p.batch,
+            p.apply_amount AS applyAmount,
+            a.assignee_id AS assigneeId,
+            a.assignee_name AS assigneeName,
+            a.assign_type AS assignType,
+            a.flow_run_project_id AS flowRunProjectId,
+            a.flow_remark AS flowRemark,
+            a.reported_at AS reportedAt,
+            a.returned_at AS returnedAt,
+            a.finished_at AS finishedAt,
+            a.return_target AS returnTarget,
+            a.assigned_at AS assignedAt,
+            CASE
+                WHEN <include refid="taskTierExpression"/> = 'PROVINCE' THEN (
+                    SELECT MAX(flx.create_time)
+                    FROM biz_project_flow_log flx
+                    JOIN biz_task lt ON lt.id = flx.task_id
+                    WHERE flx.project_id = tp.project_id
+                      AND flx.tenant_id = t.tenant_id
+                      AND flx.action = 'REPORT_PROVINCE'
+                      AND <include refid="taskTierExpressionOnLt"/> = 'CITY'
+                )
+                ELSE NULL
+            END AS sourceReportedAt,
+            lr.id AS runId,
+            rp.id AS runProjectId,
+            rp.status AS runStatus,
+            rp.review_status AS reviewStatus,
+            rp.error_message AS errorMessage,
+            <include refid="flowStatusCase"/> AS flowStatus
+        FROM biz_task_project tp
+        JOIN biz_task t ON t.id = tp.task_id
+        JOIN biz_project p ON p.id = tp.project_id
+        LEFT JOIN biz_project_assignment a
+            ON a.task_id = tp.task_id AND a.project_id = tp.project_id
+        LEFT JOIN (
+            SELECT r2.task_id, r2.id
+            FROM biz_task_run r2
+            WHERE r2.id = (
+                SELECT MAX(r3.id) FROM biz_task_run r3 WHERE r3.task_id = r2.task_id
+            )
+        ) lr ON lr.task_id = tp.task_id
+        LEFT JOIN biz_task_run_project rp
+            ON rp.run_id = lr.id AND rp.project_id = tp.project_id
+        WHERE 1 = 1
+        <choose>
+            <when test="assigned">
+                AND a.id IS NOT NULL
+            </when>
+            <otherwise>
+                AND a.id IS NULL
+            </otherwise>
+        </choose>
+        <if test="taskId != null">
+            AND tp.task_id = #{taskId}
+        </if>
+        <if test="tierScope != null and tierScope != ''">
+            AND <include refid="taskTierExpression"/> = #{tierScope}
+        </if>
+        <if test="projectName != null and projectName != ''">
+            AND p.project_name LIKE CONCAT('%', #{projectName}, '%')
+        </if>
+        <if test="projectCode != null and projectCode != ''">
+            AND p.project_code LIKE CONCAT('%', #{projectCode}, '%')
+        </if>
+        <if test="keyword != null and keyword != ''">
+            AND (
+                p.project_name LIKE CONCAT('%', #{keyword}, '%')
+                OR p.project_code LIKE CONCAT('%', #{keyword}, '%')
+                OR p.region LIKE CONCAT('%', #{keyword}, '%')
+                OR t.name LIKE CONCAT('%', #{keyword}, '%')
+            )
+        </if>
+        <if test="regionCodes != null and regionCodes.size() > 0">
+            AND (
+                p.region_code IN
+                <foreach collection="regionCodes" item="code" open="(" separator="," close=")">
+                    #{code}
+                </foreach>
+                <if test="regionNames != null and regionNames.size() > 0">
+                    OR p.region IN
+                    <foreach collection="regionNames" item="name" open="(" separator="," close=")">
+                        #{name}
+                    </foreach>
+                </if>
+            )
+        </if>
+        <if test="(regionCodes == null or regionCodes.size() == 0) and region != null and region != ''">
+            AND p.region LIKE CONCAT('%', #{region}, '%')
+        </if>
+        <if test="status != null and status != ''">
+            AND <include refid="flowStatusCase"/> = #{status}
+        </if>
+        <choose>
+            <when test="assigned">
+                ORDER BY a.assigned_at DESC, tp.task_id DESC, p.id ASC
+            </when>
+            <otherwise>
+                ORDER BY tp.task_id DESC, p.id ASC
+            </otherwise>
+        </choose>
+    </select>
+
+    <select id="selectCandidates" resultType="cn.com.css.biz.dto.ReviewerCandidateVO">
+        SELECT
+            u.id AS userId,
+            u.username,
+            u.real_name AS realName,
+            d.name AS deptName,
+            GROUP_CONCAT(DISTINCT rr.region_code ORDER BY rr.region_code SEPARATOR ',') AS regionCodes,
+            (
+                SELECT COUNT(*)
+                FROM biz_project_assignment a3
+                WHERE a3.assignee_id = u.id
+                  AND NOT EXISTS (
+                      SELECT 1
+                      FROM biz_task_run_project rp3
+                      JOIN biz_task_run r3 ON r3.id = rp3.run_id
+                      WHERE rp3.task_id = a3.task_id
+                        AND rp3.project_id = a3.project_id
+                        AND r3.id = (
+                            SELECT MAX(r4.id) FROM biz_task_run r4 WHERE r4.task_id = a3.task_id
+                        )
+                        AND rp3.review_status = 'DONE'
+                  )
+            ) AS activeCount
+        FROM sys_user u
+        JOIN biz_reviewer_region rr ON rr.user_id = u.id
+        LEFT JOIN sys_dept d ON d.id = u.dept_id
+        WHERE u.status = 1
+          AND u.tenant_id = #{tenantId}
+          AND rr.reviewer_tier = #{tier}
+          AND rr.region_code IN
+          <foreach collection="regionCodes" item="code" open="(" separator="," close=")">
+              #{code}
+          </foreach>
+        GROUP BY u.id, u.username, u.real_name, d.name
+        ORDER BY activeCount ASC, u.id ASC
+    </select>
+
+</mapper>

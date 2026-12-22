@@ -34,12 +34,17 @@ const rows = [
   {
     taskId: 2,
     name: '2026年第3批次在建项目评审',
+    region: '全省',
     projectCount: 3,
     execMode: 'AUTO',
     publishStatus: 'PUBLISHED',
     execStatus: 'RUNNING',
     roundNo: 2,
     runId: 9,
+    progress: 50,
+    startTime: '2026-12-18 09:00:00',
+    endTime: null,
+    durationSeconds: null,
     passCount: 1,
     failCount: 1,
     insufficientCount: 1,
@@ -51,10 +56,15 @@ const rows = [
   {
     taskId: 3,
     name: '2026年第6批次新申报项目评审',
+    region: '合肥市',
     projectCount: 18,
     execMode: 'MANUAL',
     publishStatus: 'PUBLISHED',
     execStatus: 'NOT_STARTED',
+    progress: 0,
+    startTime: null,
+    endTime: null,
+    durationSeconds: null,
     roundNo: null,
     passCount: 0,
     failCount: 0,
@@ -67,12 +77,17 @@ const rows = [
   {
     taskId: 4,
     name: '2026年首批自审自发试点项目评审',
+    region: '全省',
     projectCount: 4,
     execMode: 'MANUAL',
     publishStatus: 'PUBLISHED',
     execStatus: 'COMPLETED',
     roundNo: 2,
     runId: 7,
+    progress: 100,
+    startTime: '2026-12-16 08:30:00',
+    endTime: '2026-12-16 10:42:00',
+    durationSeconds: 7920,
     passCount: 2,
     failCount: 1,
     insufficientCount: 1,
@@ -188,6 +203,21 @@ describe('任务执行监控（原型布局）', () => {
 
     expect(wrapper.find('.card h3').text()).toBe('任务执行监控')
     expect(wrapper.find('.toolbar .search').exists()).toBe(true)
+    expect(wrapper.findAll('thead tr')[0].findAll('th').map((item) => item.text())).toEqual([
+      '任务名称',
+      '区划',
+      '项目数',
+      '执行方式',
+      '发布状态',
+      '执行进度',
+      '开始时间',
+      '结束时间',
+      '耗时',
+      '当前轮次',
+      '上轮结果',
+      '人工复核情况',
+      '操作'
+    ])
     expect(wrapper.findAll('thead tr')[1].findAll('th').map((item) => item.text())).toEqual([
       '建议通过',
       '建议不通过',
@@ -197,6 +227,9 @@ describe('任务执行监控（原型布局）', () => {
       '已复核'
     ])
     expect(wrapper.findAll('tbody tr')).toHaveLength(4)
+    expect(wrapper.text()).toContain('合肥市')
+    expect(wrapper.text()).toContain('50%')
+    expect(wrapper.text()).toContain('2 小时 12 分')
     expect(wrapper.find('.pager').text()).toContain('共 4 条')
   })
 
@@ -237,11 +270,13 @@ describe('任务执行监控（原型布局）', () => {
     const wrapper = await mountList()
     const cells = wrapper.findAll('tbody tr')[1].findAll('td')
 
-    expect(cells[5].text()).toBe('—')
     expect(cells[6].text()).toBe('—')
     expect(cells[7].text()).toBe('—')
-    expect(cells[8].text()).toBe('—')
-    expect(cells[9].text()).toBe('18')
+    expect(cells[9].text()).toBe('—')
+    expect(cells[10].text()).toBe('—')
+    expect(cells[11].text()).toBe('—')
+    expect(cells[12].text()).toBe('—')
+    expect(cells[13].text()).toBe('18')
   })
 
   it('执行中任务的终止执行需二次确认并调用接口', async () => {

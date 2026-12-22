@@ -83,6 +83,9 @@ public class ProjectComplianceResolver {
         resolveStatus(project, archive, vars);
         resolveMaturity(project, archive, approvals, files, implementationText, vars);
         resolveContent(implementationText, params, vars);
+        resolveParties(implementationText, vars);
+        resolvePerformance(implementationText, files, vars);
+        resolveFundUsage(archive, params, vars);
         resolveDeclareAmount(projectId, project, vars, params);
         resolveCapital(project, archive, params, vars);
         return vars;
@@ -260,6 +263,111 @@ public class ProjectComplianceResolver {
         vars.put("CMP_DETAIL_CONTENT" + SUFFIX, problems.isEmpty()
                 ? "建设内容篇幅、重复率和必备管理章节检查通过"
                 : String.join("；", problems));
+    }
+
+    /** 参建各方责任：仅基于真实实施方案文本中的责任主体与职责事项关键词判断。 */
+    private void resolveParties(String text, Map<String, Object> vars) {
+        if (!hasText(text)) {
+            return;
+        }
+        Map<String, String[]> parties = new LinkedHashMap<>();
+        parties.put("财政部门", new String[]{"财政部门", "财政局"});
+        parties.put("项目主管部门", new String[]{"项目主管部门", "主管部门", "行业主管部门"});
+        parties.put("项目单位", new String[]{"项目单位", "建设单位", "发行人"});
+        List<String> missingParties = parties.entrySet().stream()
+                .filter(e -> !containsAny(text, e.getValue()))
+                .map(Map.Entry::getKey)
+                .toList();
+
+        Map<String, String[]> duties = new LinkedHashMap<>();
+        duties.put("债券发行", new String[]{"债券发行", "发行"});
+        duties.put("资金使用", new String[]{"资金使用", "资金拨付", "资金管理"});
+        duties.put("运营管理", new String[]{"运营管理", "项目运营", "资产管理运营"});
+        duties.put("收入归集", new String[]{"收入归集", "收入上缴", "归集"});
+        duties.put("还本付息", new String[]{"还本付息", "本息偿付", "偿债"});
+        duties.put("绩效管理", new String[]{"绩效管理", "绩效评价", "绩效监控"});
+        duties.put("资产权属", new String[]{"资产权属", "产权归属", "资产归属"});
+        List<String> missingDuties = duties.entrySet().stream()
+                .filter(e -> !containsAny(text, e.getValue()))
+                .map(Map.Entry::getKey)
+                .toList();
+
+        boolean ok = missingParties.isEmpty() && missingDuties.size() <= 2;
+        List<String> detail = new ArrayList<>();
+        detail.add(missingParties.isEmpty() ? "三类责任主体表述齐全"
+                : "缺少责任主体：" + String.join("、", missingParties));
+        detail.add(missingDuties.isEmpty() ? "七类职责事项表述齐全"
+                : "未识别职责事项：" + String.join("、", missingDuties));
+        vars.put("CMP_PARTIES_READY" + SUFFIX, 1);
+        vars.put("CMP_PARTIES_OK" + SUFFIX, ok ? 1 : 0);
+        vars.put("CMP_DETAIL_PARTIES" + SUFFIX, String.join("；", detail));
+    }
+
+    /** 事前绩效评估报告与绩效目标表：有真实实施方案文本时检查必备内容；仅有文件名不推断内容完整。 */
+    private void resolvePerformance(String text, List<BizProjectFile> files, Map<String, Object> vars) {
+        if (!hasText(text)) {
+            return;
+        }
+        boolean evalMentioned = containsAny(text, "事前绩效评估", "绩效评估报告", "绩效评价报告");
+        boolean targetMentioned = containsAny(text, "绩效目标表", "绩效目标");
+        boolean targetDetail = containsAny(text, "产出指标", "效益指标", "满意度指标", "绩效指标");
+        List<String> fileNames = files == null ? List.of() : files.stream()
+                .map(BizProjectFile::getFileName)
+                .filter(this::hasText)
+                .toList();
+        boolean evalFile = fileNames.stream().anyMatch(name -> containsAny(name, "绩效评估", "绩效评价"));
+        boolean targetFile = fileNames.stream().anyMatch(name -> containsAny(name, "绩效目标"));
+
+        List<String> missing = new ArrayList<>();
+        if (!evalMentioned && !evalFile) {
+            missing.add("事前绩效评估报告");
+        }
+        if (!targetMentioned && !targetFile) {
+            missing.add("绩效目标表");
+        }
+        if (targetMentioned && !targetDetail) {
+            missing.add("绩效目标细化指标（产出/效益/满意度）");
+        }
+        vars.put("CMP_PERFORMANCE_READY" + SUFFIX, 1);
+        vars.put("CMP_PERFORMANCE_OK" + SUFFIX, missing.isEmpty() ? 1 : 0);
+        vars.put("CMP_DETAIL_PERFORMANCE" + SUFFIX, missing.isEmpty()
+                ? "事前绩效评估与绩效目标表要素可在真实文本/材料名称中识别"
+                : "缺失或内容不完整：" + String.join("、", missing));
+    }
+
+    /** 续发项目资金使用进度；已发行金额为 0 视为不适用，已发行但缺进度比例时依据不足。 */
+    private void resolveFundUsage(BizProjectArchive archive, Params params, Map<String, Object> vars) {
+        if (archive == null || archive.getIssuedAmount() == null) {
+            return;
+        }
+        BigDecimal issued = archive.getIssuedAmount();
+        if (issued.compareTo(BigDecimal.ZERO) == 0) {
+            vars.put("CMP_USAGE_APPLICABLE" + SUFFIX, 0);
+            vars.put("CMP_USAGE_READY" + SUFFIX, 1);
+            vars.put("CMP_USAGE_OK" + SUFFIX, 1);
+            vars.put("CMP_DETAIL_USAGE" + SUFFIX, "已发行专项债金额为0，资金使用进度校验不适用");
+            return;
+        }
+        BigDecimal ratio = archive.getFundUsageRatio();
+        if (ratio == null) {
+            vars.put("CMP_USAGE_APPLICABLE" + SUFFIX, 1);
+            vars.put("CMP_DETAIL_USAGE" + SUFFIX,
+                    "已发行金额=" + issued.stripTrailingZeros().toPlainString() + "万元，但缺少资金使用进度比例");
+            return;
+        }
+        BigDecimal normalized = ratio.compareTo(BigDecimal.ONE) > 0
+                ? ratio.divide(BigDecimal.valueOf(100), 6, java.math.RoundingMode.HALF_UP)
+                : ratio;
+        BigDecimal minRatio = params.decimal("review.usage.min_ratio", new BigDecimal("0.90"));
+        boolean ok = normalized.compareTo(minRatio) >= 0;
+        vars.put("CMP_USAGE_APPLICABLE" + SUFFIX, 1);
+        vars.put("CMP_USAGE_READY" + SUFFIX, 1);
+        vars.put("CMP_USAGE_RATIO" + SUFFIX, normalized);
+        vars.put("CMP_USAGE_OK" + SUFFIX, ok ? 1 : 0);
+        vars.put("CMP_DETAIL_USAGE" + SUFFIX, "资金使用进度="
+                + normalized.multiply(BigDecimal.valueOf(100)).setScale(2, java.math.RoundingMode.HALF_UP)
+                + "%，评审阈值≥" + minRatio.multiply(BigDecimal.valueOf(100)).stripTrailingZeros().toPlainString()
+                + "%");
     }
 
     private void resolveDeclareAmount(Long projectId, BizProject project, Map<String, Object> vars,

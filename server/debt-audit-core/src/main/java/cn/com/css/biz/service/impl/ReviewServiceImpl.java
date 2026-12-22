@@ -4,16 +4,20 @@ import cn.com.css.auth.CurrentUserHolder;
 import cn.com.css.auth.LoginUser;
 import cn.com.css.biz.dto.ReviewBatchRequest;
 import cn.com.css.biz.dto.ReviewDetailVO;
+import cn.com.css.biz.dto.ReviewFlowResultVO;
 import cn.com.css.biz.dto.ReviewItemConfirmRequest;
 import cn.com.css.biz.dto.ReviewItemVO;
 import cn.com.css.biz.dto.ReviewProjectVO;
 import cn.com.css.biz.dto.ReviewSubmitRequest;
 import cn.com.css.biz.dto.ReviewTaskVO;
 import cn.com.css.biz.dto.ReviewTrailVO;
+import cn.com.css.biz.entity.BizProjectAssignment;
 import cn.com.css.biz.entity.BizTaskRunProject;
 import cn.com.css.biz.entity.BizTaskRunProjectItem;
+import cn.com.css.biz.mapper.BizProjectAssignmentMapper;
 import cn.com.css.biz.mapper.BizTaskRunProjectItemMapper;
 import cn.com.css.biz.mapper.BizTaskRunProjectMapper;
+import cn.com.css.biz.service.AllocFlowService;
 import cn.com.css.biz.service.ReportService;
 import cn.com.css.biz.service.ReviewService;
 import cn.com.css.biz.service.TaskService;
@@ -21,6 +25,7 @@ import cn.com.css.common.api.PageQuery;
 import cn.com.css.common.api.PageResult;
 import cn.com.css.common.exception.BizException;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
@@ -31,6 +36,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -41,14 +47,20 @@ public class ReviewServiceImpl implements ReviewService {
             BizTaskRunProject.STATUS_FAIL,
             BizTaskRunProject.STATUS_INSUFFICIENT);
 
+    private static final String ROLE_CITY_REVIEWER = "CITY_REVIEWER";
+    private static final String ROLE_PROVINCE_REVIEWER = "PROVINCE_REVIEWER";
+    private static final Set<String> ASSIGNMENT_ADMIN_ROLES = Set.of("SYS_ADMIN", "PROVINCE_ASSIGNER");
+
     private final TaskService taskService;
     private final BizTaskRunProjectMapper runProjectMapper;
     private final BizTaskRunProjectItemMapper itemMapper;
     private final ReportService reportService;
+    private final BizProjectAssignmentMapper assignmentMapper;
+    private final AllocFlowService allocFlowService;
 
     @Override
     public List<ReviewTaskVO> tasks() {
-        return runProjectMapper.selectReviewTasks();
+        return runProjectMapper.selectReviewTasks(reviewerScopeUserId());
     }
 
     @Override
@@ -57,7 +69,8 @@ public class ReviewServiceImpl implements ReviewService {
             return PageResult.of(0, List.of());
         }
         Page<ReviewProjectVO> page = new Page<>(query.safePageNum(), query.safePageSize());
-        IPage<ReviewProjectVO> rows = runProjectMapper.selectReviewPage(page, runId, stage, result, keyword);
+        IPage<ReviewProjectVO> rows = runProjectMapper.selectReviewPage(page, runId, stage, result,
+                keyword, reviewerScopeUserId());
         return PageResult.of(rows.getTotal(), rows.getRecords());
     }
 
@@ -110,10 +123,10 @@ public class ReviewServiceImpl implements ReviewService {
 
     @Transactional
     @Override
-    public void submit(Long runProjectId, ReviewSubmitRequest request) {
+    public ReviewFlowResultVO submit(Long runProjectId, ReviewSubmitRequest request) {
         BizTaskRunProject row = requireRow(runProjectId);
         ensureReviewable(row);
-        finish(row, request == null ? null : request.getResult(),
+        return finish(row, request == null ? null : request.getResult(),
                 request == null ? null : request.getOpinion(), false);
     }
 
@@ -126,7 +139,7 @@ public class ReviewServiceImpl implements ReviewService {
         int updated = 0;
         for (ReviewBatchRequest.Item item : request.getItems()) {
             BizTaskRunProject row = requireRow(item.getRunProjectId());
-            if (BizTaskRunProject.REVIEW_DONE.equals(row.getReviewStatus())) {
+                if (BizTaskRunProject.REVIEW_DONE.equals(row.getReviewStatus())) {
                 continue;
             }
             String opinion = trimToNull(item.getOpinion()) != null ? item.getOpinion() : request.getOpinion();
@@ -136,15 +149,16 @@ public class ReviewServiceImpl implements ReviewService {
         return updated;
     }
 
-    private void finish(BizTaskRunProject row, String result, String opinion, boolean autoConfirm) {
+    private ReviewFlowResultVO finish(BizTaskRunProject row, String result, String opinion,
+                                      boolean autoConfirm) {
         List<BizTaskRunProjectItem> items = itemMapper.selectByRunProject(row.getId());
         if (!autoConfirm && items.stream().anyMatch(item -> !Integer.valueOf(1).equals(item.getConfirmed()))) {
             throw new BizException("请先确认全部审核项后再提交整体结论");
         }
         String finalResult = normalizeResult(result, row.getStatus());
         String finalOpinion = trimToNull(opinion);
-        if (BizTaskRunProject.RESULT_FAIL.equals(finalResult) && finalOpinion == null) {
-            throw new BizException("不通过项目必须录入确认意见");
+        if (!BizTaskRunProject.RESULT_PASS.equals(finalResult) && finalOpinion == null) {
+            throw new BizException("退回补正项目必须录入复核意见/退回原因");
         }
         LoginUser user = CurrentUserHolder.get();
         String name = displayName(user);
@@ -173,6 +187,7 @@ public class ReviewServiceImpl implements ReviewService {
         runProjectMapper.updateById(update);
         // 复核提交后自动生成终稿并锁定签章
         reportService.generateFinal(row.getId());
+        return allocFlowService.onReviewCompleted(row, finalResult, finalOpinion, user);
     }
 
     private String normalizeResult(String result, String auditStatus) {
@@ -204,8 +219,45 @@ public class ReviewServiceImpl implements ReviewService {
         if (row == null) {
             throw new BizException("复核项目不存在");
         }
+        if (isAssignmentReviewer(CurrentUserHolder.get())) {
+            ensureAssignedToCurrentUser(row);
+            return row;
+        }
         taskService.requireAccessible(row.getTaskId());
         return row;
+    }
+
+    private Long reviewerScopeUserId() {
+        LoginUser user = CurrentUserHolder.get();
+        if (!isAssignmentReviewer(user)) {
+            return null;
+        }
+        return user.getUserId();
+    }
+
+    private boolean isAssignmentReviewer(LoginUser user) {
+        if (user == null || user.getUserId() == null || user.getRoles() == null) {
+            return false;
+        }
+        if (user.getRoles().stream().anyMatch(ASSIGNMENT_ADMIN_ROLES::contains)) {
+            return false;
+        }
+        return user.getRoles().contains(ROLE_CITY_REVIEWER)
+                || user.getRoles().contains(ROLE_PROVINCE_REVIEWER);
+    }
+
+    private void ensureAssignedToCurrentUser(BizTaskRunProject row) {
+        Long userId = reviewerScopeUserId();
+        if (userId == null) {
+            return;
+        }
+        Long count = assignmentMapper.selectCount(new LambdaQueryWrapper<BizProjectAssignment>()
+                .eq(BizProjectAssignment::getTaskId, row.getTaskId())
+                .eq(BizProjectAssignment::getProjectId, row.getProjectId())
+                .eq(BizProjectAssignment::getAssigneeId, userId));
+        if (count == null || count == 0) {
+            throw new BizException("该项目未分配给当前审核账号");
+        }
     }
 
     private int countConfirmed(List<BizTaskRunProjectItem> items) {

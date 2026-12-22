@@ -46,6 +46,11 @@ public class RevenueEvidenceResolver {
                               Integer defaultMonths, boolean historyBased, boolean specialApproval) {
     }
 
+    private record Assessment(RevenueType type, BizProjectRevenueDetail detail,
+                              BizRevenueBenchmark benchmark, Integer ok,
+                              boolean invalidBasis, List<String> messages) {
+    }
+
     public static final List<RevenueType> TYPES = List.of(
             new RevenueType("01", "TOLL", "通行费收入", "TOLL", null, false, false),
             new RevenueType("02", "SERVICE_AREA", "服务区收入", "HISTORY", null, true, false),
@@ -84,6 +89,7 @@ public class RevenueEvidenceResolver {
         }
         List<BizRevenueBenchmark> benchmarks = safeBenchmarks();
         BigDecimal tolerance = decimalParam("review.revenue.calc_tolerance", new BigDecimal("0.05"));
+        List<Assessment> assessments = new ArrayList<>();
 
         for (RevenueType type : TYPES) {
             BizProjectRevenueDetail detail = latest(details, type.type());
@@ -92,8 +98,8 @@ public class RevenueEvidenceResolver {
             }
             vars.put("REV" + type.index() + "_PRESENT" + SUFFIX, 1);
             List<String> messages = new ArrayList<>();
-            Evaluator evaluator = new Evaluator(type, detail, findBenchmark(type, detail, benchmarks, project),
-                    tolerance, project);
+            BizRevenueBenchmark benchmark = findBenchmark(type, detail, benchmarks, project);
+            Evaluator evaluator = new Evaluator(type, detail, benchmark, tolerance, project);
             Integer ok = evaluator.evaluate(messages);
             String keyPrefix = "REV" + type.index();
             if (ok != null) {
@@ -103,7 +109,13 @@ public class RevenueEvidenceResolver {
             // RuleNodeHandler 根据 REV01_* 变量的序号查找 REV_DETAIL_01@REV。
             vars.put("REV_DETAIL_" + type.index() + SUFFIX,
                     type.name() + "：" + String.join("；", messages));
+            assessments.add(new Assessment(type, detail, benchmark, ok, evaluator.isInvalidBasis(), messages));
         }
+
+        resolveMainRevenueRatio(assessments, vars);
+        resolveBasisCompleteness(assessments, vars);
+        resolveSpecialApproval(assessments, vars);
+        resolveParameterLimits(assessments, vars);
         return vars;
     }
 
@@ -173,6 +185,189 @@ public class RevenueEvidenceResolver {
         }
     }
 
+    /**
+     * 主营收入占比：当前收入明细未维护“主营/其他”标识，先用年收入最大的收入类型占全部明细收入比例。
+     * 该口径已写入明细，业务确认分类映射后可替换为按投向领域配置的主营类型集合。
+     */
+    private void resolveMainRevenueRatio(List<Assessment> assessments, Map<String, Object> vars) {
+        BigDecimal total = BigDecimal.ZERO;
+        BigDecimal max = BigDecimal.ZERO;
+        String mainType = null;
+        for (Assessment a : assessments) {
+            BigDecimal income = a.detail().getAnnualIncome();
+            if (income == null || income.signum() <= 0) {
+                continue;
+            }
+            total = total.add(income);
+            if (income.compareTo(max) > 0) {
+                max = income;
+                mainType = a.type().name();
+            }
+        }
+        if (total.signum() <= 0) {
+            return;
+        }
+        BigDecimal ratio = max.divide(total, 6, RoundingMode.HALF_UP);
+        BigDecimal threshold = decimalParam("review.revenue.main_ratio", new BigDecimal("0.80"));
+        boolean ok = ratio.compareTo(threshold) >= 0;
+        vars.put("REV_RATIO_READY" + SUFFIX, 1);
+        vars.put("REV_RATIO_VALUE" + SUFFIX, ratio);
+        vars.put("REV_RATIO_OK" + SUFFIX, ok ? 1 : 0);
+        vars.put("REV_DETAIL_RATIO" + SUFFIX, "按年收入最大类型（" + nullToEmpty(mainType)
+                + "）估算主营收入占比 " + percentText(ratio) + "%，阈值≥" + percentText(threshold)
+                + "%；当前明细未维护主营/其他收入标识，结果为最大类占比口径");
+    }
+
+    /** 定价依据充分性聚合：明确无效依据判 FAIL；仅缺失依据类型/权威引用时保持依据不足。 */
+    private void resolveBasisCompleteness(List<Assessment> assessments, Map<String, Object> vars) {
+        List<String> invalid = new ArrayList<>();
+        List<String> missing = new ArrayList<>();
+        for (Assessment a : assessments) {
+            String label = a.type().name();
+            if (a.invalidBasis()) {
+                invalid.add(label);
+            } else if (isBlank(a.detail().getPricingBasisType())) {
+                missing.add(label);
+            } else if ("FEASIBILITY_ONLY".equalsIgnoreCase(a.detail().getPricingBasisType())
+                    && !Integer.valueOf(1).equals(a.detail().getAuthoritativeRef())) {
+                invalid.add(label);
+            }
+        }
+        if (!invalid.isEmpty()) {
+            vars.put("REV_BASIS_READY" + SUFFIX, 1);
+            vars.put("REV_BASIS_OK" + SUFFIX, 0);
+            vars.put("REV_DETAIL_BASIS" + SUFFIX,
+                    "仅可研来源且无权威引用/可信测算过程：" + String.join("、", invalid));
+            return;
+        }
+        if (!missing.isEmpty()) {
+            vars.put("REV_DETAIL_BASIS" + SUFFIX,
+                    "缺少定价依据类型：" + String.join("、", missing));
+            return;
+        }
+        vars.put("REV_BASIS_READY" + SUFFIX, 1);
+        vars.put("REV_BASIS_OK" + SUFFIX, 1);
+        vars.put("REV_DETAIL_BASIS" + SUFFIX, "全部已填报收入类型均维护定价依据；权威标准与基准数值以基准库为准");
+    }
+
+    /** 土地、财政补贴等特别收入的批复/合同材料聚合。 */
+    private void resolveSpecialApproval(List<Assessment> assessments, Map<String, Object> vars) {
+        List<Assessment> special = assessments.stream()
+                .filter(a -> "LAND".equals(a.type().type()) || "SUBSIDY".equals(a.type().type()))
+                .toList();
+        if (special.isEmpty()) {
+            vars.put("REV_SPECIAL_APPLICABLE" + SUFFIX, 0);
+            vars.put("REV_SPECIAL_READY" + SUFFIX, 1);
+            vars.put("REV_SPECIAL_OK" + SUFFIX, 1);
+            vars.put("REV_DETAIL_SPECIAL" + SUFFIX, "未填报土地出让或财政补贴等特别收入，专项批复校验不适用");
+            return;
+        }
+
+        List<String> invalid = new ArrayList<>();
+        List<String> missing = new ArrayList<>();
+        List<String> passed = new ArrayList<>();
+        for (Assessment a : special) {
+            String label = a.type().name();
+            Integer status = a.detail().getSpecialApprovalStatus();
+            String approvalRef = a.detail().getApprovalRef();
+            if (Integer.valueOf(0).equals(status)) {
+                invalid.add(label + "（批复/合同缺失或描述不符）");
+            } else if (Integer.valueOf(1).equals(status) && !isBlank(approvalRef)) {
+                passed.add(label);
+            } else {
+                missing.add(label);
+            }
+        }
+        vars.put("REV_SPECIAL_APPLICABLE" + SUFFIX, 1);
+        if (!invalid.isEmpty()) {
+            vars.put("REV_SPECIAL_READY" + SUFFIX, 1);
+            vars.put("REV_SPECIAL_OK" + SUFFIX, 0);
+            vars.put("REV_DETAIL_SPECIAL" + SUFFIX, String.join("；", invalid));
+            return;
+        }
+        if (!missing.isEmpty()) {
+            vars.put("REV_DETAIL_SPECIAL" + SUFFIX,
+                    "缺少主管部门批复/签约单位合同或批复文号：" + String.join("、", missing));
+            return;
+        }
+        vars.put("REV_SPECIAL_READY" + SUFFIX, 1);
+        vars.put("REV_SPECIAL_OK" + SUFFIX, 1);
+        vars.put("REV_DETAIL_SPECIAL" + SUFFIX, "特别收入均登记批复/合同依据：" + String.join("、", passed));
+    }
+
+    /** 使用率、单价、比例挂钩公式等参数依据与上限聚合。 */
+    private void resolveParameterLimits(List<Assessment> assessments, Map<String, Object> vars) {
+        List<String> violations = new ArrayList<>();
+        List<String> missingEvidence = new ArrayList<>();
+        int parameterCount = 0;
+        for (Assessment a : assessments) {
+            BizProjectRevenueDetail d = a.detail();
+            boolean linked = d.getCalcNote() != null
+                    && (d.getCalcNote().contains("比例") || d.getCalcNote().contains("%")
+                    || d.getCalcNote().contains("挂钩") || d.getCalcNote().contains("乘以"));
+            boolean hasParameter = d.getUsageRate() != null || d.getUnitPrice() != null || linked;
+            if (!hasParameter) {
+                continue;
+            }
+            parameterCount++;
+            boolean numericBenchmark = a.benchmark() != null
+                    && (a.benchmark().getRateUpperLimit() != null
+                    || a.benchmark().getPriceUpperLimit() != null
+                    || a.benchmark().getGrowthLimit() != null);
+            boolean authoritative = Integer.valueOf(1).equals(d.getAuthoritativeRef());
+            if (linked && !authoritative && !numericBenchmark) {
+                violations.add(a.type().name() + "存在比例/挂钩测算但缺少明确依据");
+            }
+            if (d.getUsageRate() != null && a.benchmark() != null
+                    && a.benchmark().getRateUpperLimit() != null) {
+                BigDecimal rate = percentOf(d.getUsageRate());
+                if (rate.compareTo(a.benchmark().getRateUpperLimit()) > 0) {
+                    violations.add(a.type().name() + "使用率 " + rate.stripTrailingZeros().toPlainString()
+                            + "% 超过上限 " + a.benchmark().getRateUpperLimit().stripTrailingZeros().toPlainString() + "%");
+                }
+            }
+            if (!authoritative && !numericBenchmark) {
+                missingEvidence.add(a.type().name());
+            }
+        }
+        if (parameterCount == 0) {
+            return;
+        }
+        if (!violations.isEmpty()) {
+            vars.put("REV_PARAM_READY" + SUFFIX, 1);
+            vars.put("REV_PARAM_OK" + SUFFIX, 0);
+            vars.put("REV_DETAIL_PARAM" + SUFFIX, String.join("；", violations));
+            return;
+        }
+        if (!missingEvidence.isEmpty()) {
+            vars.put("REV_DETAIL_PARAM" + SUFFIX,
+                    "参数上限、增长率或挂钩关系缺少基准/权威引用：" + String.join("、", missingEvidence));
+            return;
+        }
+        vars.put("REV_PARAM_READY" + SUFFIX, 1);
+        vars.put("REV_PARAM_OK" + SUFFIX, 1);
+        vars.put("REV_DETAIL_PARAM" + SUFFIX, "使用率、单价及挂钩参数均有基准或权威依据，未发现超上限");
+    }
+
+    private static BigDecimal percentOf(BigDecimal value) {
+        if (value == null) {
+            return null;
+        }
+        return value.compareTo(BigDecimal.ONE) <= 0 ? value.multiply(HUNDRED) : value;
+    }
+
+    private static String percentText(BigDecimal ratio) {
+        return ratio.multiply(HUNDRED).setScale(2, RoundingMode.HALF_UP).stripTrailingZeros().toPlainString();
+    }
+
+    private static boolean isBlank(String value) {
+        return value == null || value.isBlank();
+    }
+
+    private static String nullToEmpty(String value) {
+        return value == null ? "" : value;
+    }
+
     private BigDecimal decimalParam(String key, BigDecimal fallback) {
         try {
             List<SysParam> rows = paramMapper.selectParams(List.of(key));
@@ -208,6 +403,10 @@ public class RevenueEvidenceResolver {
         }
 
         private boolean invalidBasis;
+
+        private boolean isInvalidBasis() {
+            return invalidBasis;
+        }
 
         private Integer evaluate(List<String> messages) {
             if ("SUBSIDY".equals(type.type())) {

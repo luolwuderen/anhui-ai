@@ -38,6 +38,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -285,6 +286,8 @@ class TaskRunServiceTest {
         row.setTaskId(6L);
         row.setProjectCount(4);
         row.setRoundNo(2);
+        row.setRunId(77L);
+        row.setConfigJson("{\"auditTier\":\"CITY\",\"scope\":{\"region\":\"合肥市\"}}");
         row.setPassCount(2);
         row.setFailCount(1);
         row.setInsufficientCount(1);
@@ -292,6 +295,12 @@ class TaskRunServiceTest {
         row.setPendingReviewCount(2);
         row.setDoingReviewCount(1);
         row.setDoneReviewCount(1);
+        BizTaskRun latest = new BizTaskRun();
+        latest.setId(77L);
+        latest.setStatus(BizTaskRun.STATUS_COMPLETED);
+        latest.setStartTime(LocalDateTime.of(2026, 12, 16, 8, 30));
+        latest.setEndTime(LocalDateTime.of(2026, 12, 16, 10, 42));
+        when(runMapper.selectById(77L)).thenReturn(latest);
         Page<ExecTaskVO> page = new Page<>(1, 10);
         page.setTotal(1);
         page.setRecords(List.of(row));
@@ -301,6 +310,10 @@ class TaskRunServiceTest {
 
         assertThat(result.getRecords()).singleElement().satisfies(vo -> {
             assertThat(vo.getRoundNo()).isEqualTo(2);
+            assertThat(vo.getRegion()).isEqualTo("合肥市");
+            assertThat(vo.getAuditTier()).isEqualTo("CITY");
+            assertThat(vo.getProgress()).isEqualTo(100);
+            assertThat(vo.getDurationSeconds()).isEqualTo(7920L);
             assertThat(vo.getPassCount()).isEqualTo(2);
             assertThat(vo.getInsufficientCount()).isEqualTo(1);
             assertThat(vo.getPendingReviewCount()).isEqualTo(2);

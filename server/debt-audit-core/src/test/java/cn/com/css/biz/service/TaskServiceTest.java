@@ -3,13 +3,21 @@ package cn.com.css.biz.service;
 import cn.com.css.auth.CurrentUserHolder;
 import cn.com.css.auth.LoginUser;
 import cn.com.css.biz.dto.SaveTaskRequest;
+import cn.com.css.biz.dto.TaskVO;
 import cn.com.css.biz.entity.BizTask;
+import cn.com.css.biz.entity.BizTaskRun;
+import cn.com.css.biz.entity.BizTaskRunProject;
 import cn.com.css.biz.mapper.BizProjectMapper;
 import cn.com.css.biz.mapper.BizTaskMapper;
 import cn.com.css.biz.mapper.BizTaskProjectMapper;
+import cn.com.css.biz.mapper.BizTaskRunMapper;
+import cn.com.css.biz.mapper.BizTaskRunProjectMapper;
 import cn.com.css.biz.service.impl.TaskServiceImpl;
+import cn.com.css.common.api.PageQuery;
+import cn.com.css.common.api.PageResult;
 import cn.com.css.common.exception.BizException;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.Wrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
@@ -48,6 +56,14 @@ class TaskServiceTest {
     @Mock
     private BizTaskProjectMapper taskProjectMapper;
     @Mock
+    private BizTaskRunMapper taskRunMapper;
+    @Mock
+    private BizTaskRunProjectMapper taskRunProjectMapper;
+    @Mock
+    private cn.com.css.biz.mapper.BizProjectAssignmentMapper assignmentMapper;
+    @Mock
+    private cn.com.css.biz.mapper.BizProjectFlowLogMapper flowLogMapper;
+    @Mock
     private ObjectProvider<TaskWorkflowGateway> workflowGateway;
 
     private TaskService service;
@@ -57,13 +73,45 @@ class TaskServiceTest {
         // 纯 Mockito 单测没有 MyBatis 启动流程，需手动初始化实体的列缓存供 Lambda 条件构造
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 BizTask.class);
-        service = new TaskServiceImpl(taskMapper, projectMapper, taskProjectMapper, workflowGateway);
+        service = new TaskServiceImpl(taskMapper, projectMapper, taskProjectMapper,
+                taskRunMapper, taskRunProjectMapper, assignmentMapper, flowLogMapper, workflowGateway);
         login(1L, 3L, "BIZ_USER");
     }
 
     @AfterEach
     void tearDown() {
         SecurityContextHolder.clearContext();
+    }
+
+    @Test
+    @DisplayName("任务列表从配置解析区划，并对比最近一轮计算新增与移出数量")
+    void shouldFillRegionAndProjectDelta() {
+        TaskVO row = new TaskVO();
+        row.setId(9L);
+        row.setConfigJson("{\"auditTier\":\"CITY\",\"scope\":{\"region\":\"合肥市\",\"regionCode\":\"340100\"}}");
+        when(taskMapper.selectTaskPage(any(), any(), any())).thenAnswer(invocation -> {
+            Page<TaskVO> page = invocation.getArgument(0);
+            page.setRecords(List.of(row));
+            page.setTotal(1);
+            return page;
+        });
+
+        BizTaskRun latest = new BizTaskRun();
+        latest.setId(90L);
+        when(taskRunMapper.selectLatest(9L)).thenReturn(latest);
+        when(taskProjectMapper.selectProjectIds(9L)).thenReturn(List.of(1L, 3L));
+        BizTaskRunProject oldSecond = new BizTaskRunProject();
+        oldSecond.setProjectId(2L);
+        when(taskRunProjectMapper.selectByRunId(90L)).thenReturn(List.of(oldSecond));
+
+        PageResult<TaskVO> result = service.page(new PageQuery(), null, null);
+
+        TaskVO vo = result.getRecords().get(0);
+        assertThat(vo.getRegion()).isEqualTo("合肥市");
+        assertThat(vo.getRegionCode()).isEqualTo("340100");
+        assertThat(vo.getAuditTier()).isEqualTo("CITY");
+        assertThat(vo.getAddedCount()).isEqualTo(2);
+        assertThat(vo.getRemovedCount()).isEqualTo(1);
     }
 
     @Test

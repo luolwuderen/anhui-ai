@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   push: vi.fn(),
   fetchProjects: vi.fn(),
   fetchProjectOptions: vi.fn(),
+  fetchRegionTree: vi.fn(),
   fetchDicts: vi.fn(),
   fetchTaskDetail: vi.fn(),
   fetchWorkflows: vi.fn(),
@@ -26,6 +27,9 @@ vi.mock('@/api/task', () => ({
   fetchTaskDetail: mocks.fetchTaskDetail,
   createTask: mocks.createTask,
   updateTask: mocks.updateTask
+}))
+vi.mock('@/api/region', () => ({
+  fetchRegionTree: mocks.fetchRegionTree
 }))
 vi.mock('@/api/system', () => ({
   fetchDicts: mocks.fetchDicts
@@ -75,11 +79,35 @@ const projects = [
 
 let pinia: Pinia
 
+const RegionSelectStub = {
+  props: ['modelValue', 'fallbackLabel'],
+  emits: ['update:modelValue', 'select'],
+  template: `
+    <select class="region-stub" :value="modelValue || ''" @change="onChange">
+      <option value="">请选择区划</option>
+      <option value="340102">瑶海区</option>
+      <option value="340100">合肥市</option>
+    </select>
+  `,
+  methods: {
+    onChange(this: any, event: Event) {
+      const code = (event.target as HTMLSelectElement).value
+      const names: Record<string, string> = { '340102': '瑶海区', '340100': '合肥市' }
+      this.$emit('update:modelValue', code)
+      this.$emit('select', code ? { code, name: names[code], path: `安徽省 / ${names[code]}` } : null)
+    }
+  }
+}
+
 const dicts = {
   task_exec_mode: [
     { code: 'AUTO', name: '自动执行', remark: '批次数据就绪即触发' },
     { code: 'TIMER', name: '定时执行', remark: '按固定周期自动运行' },
     { code: 'MANUAL', name: '手动执行', remark: '仅保存配置，人工发起' }
+  ],
+  task_audit_tier: [
+    { code: 'CITY', name: '地市审核' },
+    { code: 'PROVINCE', name: '省厅审核' }
   ],
   task_trigger_event: [
     { code: 'BATCH_READY', name: '批次数据就绪（推荐）' },
@@ -128,7 +156,8 @@ async function mountForm(): Promise<VueWrapper> {
       directives: { perm: permission },
       stubs: {
         ProjectImportModal: { template: '<div class="imp-stub" />' },
-        ProjectArchiveModal: { template: '<div class="arc-stub" />' }
+        ProjectArchiveModal: { template: '<div class="arc-stub" />' },
+        RegionSelect: RegionSelectStub
       }
     }
   })
@@ -157,6 +186,7 @@ beforeEach(() => {
   useUserStore().perms = ['task:create', 'task:update']
   mocks.fetchProjects.mockResolvedValue({ records: projects, total: projects.length })
   mocks.fetchProjectOptions.mockResolvedValue(projectOptions)
+  mocks.fetchRegionTree.mockResolvedValue([])
   mocks.fetchDicts.mockResolvedValue(dicts)
   mocks.fetchWorkflows.mockResolvedValue([
     { id: 7, name: '标准审核流程', status: 'ENABLED', version: 'V1.2', nodeCount: 4, edgeCount: 3 },
@@ -185,12 +215,22 @@ describe('新建/编辑任务页（原型布局）', () => {
       '手动执行'
     ])
     expect(wrapper.text()).toContain('批次数据就绪即触发')
+    const sourceInput = wrapper
+      .findAll('.form-grid input[readonly]')
+      .find((input) => (input.element as HTMLInputElement).value.includes('中间库'))
+    expect((sourceInput?.element as HTMLInputElement | undefined)?.value).toBe(
+      '中间库（区县上报 / 地市上报项目数据）'
+    )
+    expect(wrapper.findAll('.form-grid select')[0].findAll('option').map((i) => i.text())).toEqual([
+      '地市审核',
+      '省厅审核'
+    ])
     expect(wrapper.findAll('.nt-mode')[0].classes()).toContain('on')
     expect(wrapper.findAll('.wz-grid select')).toHaveLength(5)
     expect(wrapper.findAll('.wz-grid select')[0].findAll('option').map((item) => item.text())).toEqual([
       '请选择区划',
-      '城东区',
-      '市本级'
+      '瑶海区',
+      '合肥市'
     ])
     expect(mocks.fetchDicts).toHaveBeenCalledWith(
       expect.arrayContaining(['task_exec_mode', 'task_miss_policy'])
@@ -208,7 +248,7 @@ describe('新建/编辑任务页（原型布局）', () => {
 
     expect(mocks.fetchWorkflows).toHaveBeenCalledTimes(1)
     const options = wrapper
-      .findAll('.form-grid select')[0]
+      .findAll('.form-grid select')[1]
       .findAll('option')
       .map((item) => item.text())
     expect(options).toEqual([
@@ -238,7 +278,7 @@ describe('新建/编辑任务页（原型布局）', () => {
     expect(mocks.createTask).not.toHaveBeenCalled()
 
     const selects = wrapper.findAll('.wz-grid select')
-    await selects[0].setValue('城东区')
+    await selects[0].setValue('340102')
     await selects[3].setValue('产业园区基础设施领域')
     await saveButton(wrapper).trigger('click')
     await flushPromises()
@@ -252,14 +292,18 @@ describe('新建/编辑任务页（原型布局）', () => {
     })
     const config = configOf(payload)
     expect(config.projMode).toBe('cond')
-    expect(config.scope.region).toBe('城东区')
+    expect(config.auditTier).toBe('CITY')
+    expect(config.dataSource).toBe('MIDDLE_DB')
+    expect(config.scope.region).toBe('瑶海区')
+    expect(config.scope.regionCode).toBe('340102')
+    expect(config.scope.regionPath).toBe('安徽省 / 瑶海区')
     expect(config.scope.fundField).toBe('产业园区基础设施领域')
   })
 
   it('按条件归集会带上区划、资金投向等筛选条件查询项目', async () => {
     const wrapper = await mountForm()
     const selects = wrapper.findAll('.wz-grid select')
-    await selects[0].setValue('市本级')
+    await selects[0].setValue('340100')
     await selects[4].setValue('市住建局')
 
     await nameInput(wrapper).setValue('条件查询校验')
@@ -268,7 +312,12 @@ describe('新建/编辑任务页（原型布局）', () => {
     await flushPromises()
 
     expect(mocks.fetchProjects).toHaveBeenLastCalledWith(
-      expect.objectContaining({ region: '市本级', unit: '市住建局', fundField: '保障性安居领域' })
+      expect.objectContaining({
+        region: '合肥市',
+        regionCode: '340100',
+        unit: '市住建局',
+        fundField: '保障性安居领域'
+      })
     )
   })
 

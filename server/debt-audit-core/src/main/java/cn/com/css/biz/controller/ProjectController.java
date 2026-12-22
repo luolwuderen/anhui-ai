@@ -66,11 +66,13 @@ public class ProjectController {
     public Result<PageResult<ProjectVO>> page(PageQuery query,
                                               @RequestParam(required = false) String keyword,
                                               @RequestParam(required = false) String region,
+                                              @RequestParam(required = false) String regionCode,
                                               @RequestParam(required = false) String batch,
                                               @RequestParam(required = false) String unit,
                                               @RequestParam(required = false) String projectType,
                                               @RequestParam(required = false) String fundField) {
-        return Result.ok(projectService.page(query, keyword, region, batch, unit, projectType, fundField));
+        return Result.ok(projectService.page(query, keyword, region, regionCode, batch, unit,
+                projectType, fundField));
     }
 
     @GetMapping("/options")

@@ -47,7 +47,7 @@ class MigrationIdempotencyTest {
             MigrationInfoService afterFirst = flyway.info();
             assertThat(afterFirst.pending()).as("首次迁移后不应存在 pending 迁移").isEmpty();
             int appliedAfterFirst = afterFirst.applied().length;
-            assertThat(appliedAfterFirst).as("至少迁移到 V98").isGreaterThanOrEqualTo(98);
+            assertThat(appliedAfterFirst).as("至少迁移到 V103").isGreaterThanOrEqualTo(103);
 
             // 第二次：幂等，不应新增也不应抛异常
             flyway.migrate();
@@ -130,6 +130,71 @@ class MigrationIdempotencyTest {
                 assertThat(scalar(c, "SELECT COUNT(*) FROM biz_kb_lib "
                         + "WHERE name='项目知识库' AND scope='GLOBAL' AND parent_id=0"))
                         .as("项目知识库根分组存在").isEqualTo(1);
+
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_menu WHERE id=11 AND name='审核任务配置'"))
+                        .as("V99 任务配置菜单改名").isEqualTo(1);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_menu WHERE id=30 AND name='人工确认'"))
+                        .as("V99 人工确认分组改名").isEqualTo(1);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_menu WHERE id=16 AND name='中间库数据对接'"))
+                        .as("V99 中间库菜单改名").isEqualTo(1);
+                assertThat(scalar(c, "SELECT parent_id FROM sys_menu WHERE id=41"))
+                        .as("报告管理归入人工确认分组").isEqualTo(30);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_menu WHERE id=40 AND visible=1"))
+                        .as("原报告一级空目录已隐藏").isZero();
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_dict_item "
+                        + "WHERE type_code='task_audit_tier' AND code IN ('CITY','PROVINCE')"))
+                        .as("审核层级字典").isEqualTo(2);
+
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_region"))
+                        .as("V100 安徽省市区划数据").isEqualTo(121);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_region WHERE level=2"))
+                        .as("V100 16 个省辖市").isEqualTo(16);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM biz_project "
+                        + "WHERE project_code='3401002026001' AND region_code='340100'"))
+                        .as("历史“城东区”演示项目按编码前缀回填到合肥市").isEqualTo(1);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM information_schema.COLUMNS "
+                        + "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='biz_project_candidate' "
+                        + "AND COLUMN_NAME='region_code'"))
+                        .as("候选项目表包含区划编码列").isEqualTo(1);
+
+                assertThat(scalar(c, "SELECT COUNT(*) FROM information_schema.TABLES "
+                        + "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME IN "
+                        + "('biz_project_assignment','biz_project_flow_log','biz_reviewer_region')"))
+                        .as("V101 分配流转三张表").isEqualTo(3);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_menu WHERE perm IN "
+                        + "('alloc:list','alloc:assign','alloc:reassign')"))
+                        .as("项目分配菜单与按钮权限").isEqualTo(3);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_role WHERE code IN "
+                        + "('PROVINCE_ASSIGNER','CITY_REVIEWER','PROVINCE_REVIEWER')"))
+                        .as("项目分配与审核角色").isEqualTo(3);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_role_menu rm "
+                        + "JOIN sys_role r ON r.id=rm.role_id "
+                        + "JOIN sys_menu m ON m.id=rm.menu_id "
+                        + "WHERE r.code='PROVINCE_ASSIGNER' AND m.perm='alloc:assign'"))
+                        .as("省厅分配岗拥有分配权限").isEqualTo(1);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_dict_item "
+                        + "WHERE type_code='alloc_flow_status' AND tenant_id=1"))
+                        .as("分配状态字典").isEqualTo(6);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_role "
+                        + "WHERE code IN ('CITY_REVIEWER','PROVINCE_REVIEWER') AND data_scope='ALL'"))
+                        .as("审核角色不叠加部门数据范围，归属由分配表过滤").isEqualTo(2);
+
+                assertThat(scalar(c, "SELECT COUNT(*) FROM information_schema.COLUMNS "
+                        + "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='biz_project_assignment' "
+                        + "AND COLUMN_NAME IN ('flow_status','flow_run_project_id','flow_remark',"
+                        + "'reported_at','returned_at','finished_at','return_target')"))
+                        .as("V103 分配单流转字段").isEqualTo(7);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM information_schema.COLUMNS "
+                        + "WHERE TABLE_SCHEMA=DATABASE() AND TABLE_NAME='biz_project_flow_log' "
+                        + "AND COLUMN_NAME IN ('from_tier','to_tier')"))
+                        .as("V103 流水层级字段").isEqualTo(2);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_dict_item "
+                        + "WHERE type_code='alloc_flow_action' AND code IN "
+                        + "('REPORT_PROVINCE','REVIEW_COMPLETE','RETURN_COUNTY','RETURN_CITY')"))
+                        .as("V103 流转动作字典").isEqualTo(4);
+                assertThat(scalar(c, "SELECT COUNT(*) FROM sys_dict_item "
+                        + "WHERE type_code='alloc_flow_node' AND tenant_id=1"))
+                        .as("V103 当前节点字典").isEqualTo(10);
 
                 RuleExpressionEngine expressionEngine = new RuleExpressionEngine();
                 int compiledExpressions = 0;

@@ -4,6 +4,7 @@ import cn.com.css.biz.dto.ReviewBatchRequest;
 import cn.com.css.biz.dto.ReviewDetailVO;
 import cn.com.css.biz.dto.ReviewItemConfirmRequest;
 import cn.com.css.biz.dto.ReviewProjectVO;
+import cn.com.css.biz.dto.ReviewFlowResultVO;
 import cn.com.css.biz.dto.ReviewSubmitRequest;
 import cn.com.css.biz.dto.ReviewTaskVO;
 import cn.com.css.common.api.PageQuery;
@@ -25,9 +26,9 @@ public interface ReviewService {
     ReviewDetailVO confirmItem(Long runProjectId, Long itemId, ReviewItemConfirmRequest request);
 
     /**
-     * 提交项目整体结论：全部审核项确认后归档为「已复核」。
+     * 提交项目整体结论：全部审核项确认后归档为「已复核」，并驱动省市流转状态。
      */
-    void submit(Long runProjectId, ReviewSubmitRequest request);
+    ReviewFlowResultVO submit(Long runProjectId, ReviewSubmitRequest request);
 
     /**
      * 一键复核：勾选的项目按 AI 结论确认全部审核项，并统一提交整体结论。

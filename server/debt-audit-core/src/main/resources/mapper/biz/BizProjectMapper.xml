@@ -1,7 +1,40 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cn.com.css.biz.mapper.BizProjectMapper">
-    <select id="selectProjectPage" resultType="cn.com.css.biz.dto.ProjectVO">select p.id, p.project_code as projectCode, p.project_name as projectName, p.region, p.batch, p.unit, p.project_type as projectType, p.fund_field as fundField, p.apply_amount as applyAmount, p.maturity from biz_project p where p.status = 1 <if test="keyword != null and keyword != ''"> and (p.project_name like concat('%', #{keyword}, '%') or p.project_code like concat('%', #{keyword}, '%'))</if><if test="region != null and region != ''"> and p.region = #{region}</if><if test="batch != null and batch != ''"> and p.batch = #{batch}</if><if test="unit != null and unit != ''"> and p.unit = #{unit}</if><if test="projectType != null and projectType != ''"> and p.project_type = #{projectType}</if><if test="fundField != null and fundField != ''"> and p.fund_field = #{fundField}</if> order by p.id asc</select>
+    <select id="selectProjectPage" resultType="cn.com.css.biz.dto.ProjectVO">
+        select p.id, p.project_code as projectCode, p.project_name as projectName,
+               p.region, p.region_code as regionCode, p.batch, p.unit,
+               p.project_type as projectType, p.fund_field as fundField,
+               p.apply_amount as applyAmount, p.maturity
+        from biz_project p
+        where p.status = 1
+        <if test="keyword != null and keyword != ''">
+            and (p.project_name like concat('%', #{keyword}, '%')
+                 or p.project_code like concat('%', #{keyword}, '%'))
+        </if>
+        <if test="regionCodes != null and regionCodes.size() > 0">
+            and (
+                p.region_code in
+                <foreach collection="regionCodes" item="code" open="(" separator="," close=")">
+                    #{code}
+                </foreach>
+                <if test="regionNames != null and regionNames.size() > 0">
+                    or p.region in
+                    <foreach collection="regionNames" item="name" open="(" separator="," close=")">
+                        #{name}
+                    </foreach>
+                </if>
+            )
+        </if>
+        <if test="(regionCodes == null or regionCodes.size() == 0) and region != null and region != ''">
+            and p.region = #{region}
+        </if>
+        <if test="batch != null and batch != ''">and p.batch = #{batch}</if>
+        <if test="unit != null and unit != ''">and p.unit = #{unit}</if>
+        <if test="projectType != null and projectType != ''">and p.project_type = #{projectType}</if>
+        <if test="fundField != null and fundField != ''">and p.fund_field = #{fundField}</if>
+        order by p.id asc
+    </select>
 
     <select id="selectDistinctOptions">select distinct region, unit, batch, project_type, fund_field from biz_project where status = 1</select>
 

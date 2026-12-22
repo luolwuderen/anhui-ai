@@ -191,6 +191,16 @@ beforeEach(() => {
       { code: 'LOW', name: '低风险' },
       { code: 'MID', name: '中风险' },
       { code: 'HIGH', name: '高风险' }
+    ],
+    alloc_flow_status: [
+      { code: 'PROVINCE_REPORTED', name: '已上报省厅' },
+      { code: 'RETURNED', name: '已退回' }
+    ],
+    alloc_flow_node: [
+      { code: 'PROVINCE_REPORTED', name: '已上报省厅' },
+      { code: 'RETURN_COUNTY', name: '退回区县（同步中间库）' },
+      { code: 'RETURN_CITY', name: '退回地市' },
+      { code: 'REVIEW_DONE', name: '审核完成' }
     ]
   })
 })
@@ -203,7 +213,9 @@ describe('人工复核工作台（原型布局）', () => {
       'task_review_status',
       'task_audit_result',
       'task_review_result',
-      'review_risk_level'
+      'review_risk_level',
+      'alloc_flow_status',
+      'alloc_flow_node'
     ])
     expect(wrapper.find('.rv-tb-t').text()).toBe('项目清单')
     expect(wrapper.find('.rv-task-sel').findAll('option').map((item) => item.text())).toEqual([
@@ -351,18 +363,21 @@ describe('人工复核工作台（原型布局）', () => {
       .findAll('.modal')
       .find((modal) => modal.text().includes('录入项目整体结论'))
     expect(finalModal).toBeTruthy()
+    expect(finalModal!.text()).toContain('退回区县')
     const insufficientChip = finalModal!
       .findAll('.op-chip')
       .find((chip) => chip.text().includes('依据不足'))
     expect(insufficientChip?.exists()).toBe(true)
     expect(insufficientChip?.classes()).toContain('active')
 
+    const opinion = finalModal!.find('textarea')
+    await opinion.setValue('收益依据不足，退回补充')
     await finalModal!.find('.modal-foot .btn.primary').trigger('click')
     await flushPromises()
 
     expect(mocks.submitReview).toHaveBeenCalledWith(31, {
       result: 'INSUFFICIENT',
-      opinion: ''
+      opinion: '收益依据不足，退回补充'
     })
   })
 

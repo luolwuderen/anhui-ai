@@ -9,7 +9,7 @@
         <div class="field">
           <label>数据来源</label>
           <select v-model="source">
-            <option value="DEBT">从一体化债务模块选取"待评审"项目</option>
+            <option value="DEBT">从中间库选取"待评审"项目</option>
             <option value="EXCEL">上传 Excel 项目清单</option>
           </select>
         </div>
@@ -205,6 +205,7 @@ async function confirmImport() {
         projectCode: item.projectCode,
         projectName: item.projectName,
         region: item.region,
+        regionCode: item.regionCode,
         batch: item.batch,
         unit: item.unit,
         projectType: item.projectType,

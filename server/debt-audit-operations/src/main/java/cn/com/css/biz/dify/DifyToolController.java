@@ -89,7 +89,8 @@ public class DifyToolController {
         PageQuery query = new PageQuery();
         query.setPageNum(Math.max(1, page));
         query.setPageSize(Math.min(Math.max(1, size), 50));
-        PageResult<ProjectVO> result = projectService.page(query, keyword, null, null, null, null, null);
+        PageResult<ProjectVO> result = projectService.page(query, keyword, null, null,
+                null, null, null, null);
         List<Map<String, Object>> items = new ArrayList<>();
         for (ProjectVO project : result.getRecords()) {
             Map<String, Object> item = new LinkedHashMap<>();

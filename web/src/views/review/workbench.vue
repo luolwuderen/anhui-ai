@@ -462,11 +462,16 @@
               {{ option.name }}
             </button>
           </div>
+          <div style="margin: -4px 0 10px; padding: 7px 10px; border-radius: 6px; background: #f5f7fb; color: #4b5563; font-size: 12px; line-height: 1.6">
+            {{ flowHint }}
+          </div>
           <textarea
             v-model="finalEntry.opinion"
             rows="3"
             style="width: 100%; box-sizing: border-box; border: 1px solid #d1d5db; border-radius: 6px; padding: 6px 8px; font-size: 12px; font-family: inherit"
-            placeholder="填写整体结论的依据、需申报单位补充整改的事项等（选填，提交后随结果留痕）"
+            :placeholder="isReturnConclusion(finalEntry.result)
+              ? '退回补正必须填写原因，将写入流转记录并随结果留痕'
+              : '填写整体结论的依据、需申报单位补充整改的事项等（选填，提交后随结果留痕）'"
           ></textarea>
         </div>
         <div class="modal-foot">
@@ -509,9 +514,9 @@
                     <input
                       v-model="row.opinion"
                       class="rbb-op"
-                      :class="{ err: row.finalResult === 'FAIL' && !row.opinion.trim() && !batch.opinion.trim() }"
+                      :class="{ err: isReturnConclusion(row.finalResult) && !row.opinion.trim() && !batch.opinion.trim() }"
                       maxlength="200"
-                      :placeholder="row.finalResult === 'FAIL' ? '不通过项目必须录入确认意见' : '录入本项目确认意见（选填）'"
+                      :placeholder="isReturnConclusion(row.finalResult) ? '退回补正必须录入原因' : '录入本项目确认意见（选填）'"
                     />
                   </td>
                 </tr>
@@ -599,6 +604,22 @@ const quickQuestions = ['总投资是多少', '为什么覆盖倍数偏低', '�
 const resultOptions = computed(() => dictItems(dicts.value, 'task_audit_result'))
 const itemResultOptions = computed(() => dictItems(dicts.value, 'task_audit_result'))
 const reviewResultOptions = computed(() => dictItems(dicts.value, 'task_review_result'))
+
+function isReturnConclusion(result?: string) {
+  return result === 'FAIL' || result === 'INSUFFICIENT'
+}
+
+const flowHint = computed(() => {
+  const tier = detail.value?.project?.auditTier === 'PROVINCE' ? 'PROVINCE' : 'CITY'
+  if (finalEntry.result === 'PASS') {
+    if (tier === 'CITY') {
+      return `提交并通过后：${dictLabel(dicts.value, 'alloc_flow_node', 'PROVINCE_REPORTED') || '上报省厅'}（经中间库同步）`
+    }
+    return `提交并通过后：${dictLabel(dicts.value, 'alloc_flow_node', 'REVIEW_DONE') || '审核完成'}，结果同步中间库`
+  }
+  const nodeCode = tier === 'PROVINCE' ? 'RETURN_CITY' : 'RETURN_COUNTY'
+  return `提交后：${dictLabel(dicts.value, 'alloc_flow_node', nodeCode) || (tier === 'PROVINCE' ? '退回地市' : '退回区县')}`
+})
 
 const currentTask = computed(() => tasks.value.find((item) => item.runId === query.runId) || null)
 
@@ -735,7 +756,9 @@ async function loadDicts() {
       'task_review_status',
       'task_audit_result',
       'task_review_result',
-      'review_risk_level'
+      'review_risk_level',
+      'alloc_flow_status',
+      'alloc_flow_node'
     ])
   } catch {
     dicts.value = {}
@@ -923,18 +946,23 @@ function openFinalEntry() {
 }
 
 async function submitFinal() {
-  if (finalEntry.result === 'FAIL' && !finalEntry.opinion.trim()) {
-    toast('不通过项目必须录入确认意见', 'err')
+  if (isReturnConclusion(finalEntry.result) && !finalEntry.opinion.trim()) {
+    toast('退回补正项目必须录入复核意见/退回原因', 'err')
     return
   }
-  await submitReview(detail.value.project.runProjectId, {
+  const flow = await submitReview(detail.value.project.runProjectId, {
     result: finalEntry.result,
     opinion: finalEntry.opinion
-  })
+  }) as { flowStatus?: string } | undefined
   finalEntry.show = false
   const label = reviewResultName(finalEntry.result)
+  const flowLabel = flow?.flowStatus
+    ? dictLabel(dicts.value, 'alloc_flow_status', flow.flowStatus)
+    : ''
   closeDetail()
-  toast(`确认成功：整体结论「${label}」已提交生效，已转入「已复核」归档`)
+  toast(flowLabel
+    ? `整体结论「${label}」已提交，流转状态：${flowLabel}`
+    : `确认成功：整体结论「${label}」已提交生效，已转入「已复核」归档`)
   await refreshTasks()
   await loadRows()
 }
@@ -953,10 +981,10 @@ function openBatch() {
 
 async function submitBatch() {
   const missing = batch.rows.filter(
-    (row) => row.finalResult === 'FAIL' && !row.opinion.trim() && !batch.opinion.trim()
+    (row) => isReturnConclusion(row.finalResult) && !row.opinion.trim() && !batch.opinion.trim()
   )
   if (missing.length) {
-    toast(`有 ${missing.length} 个「不通过」项目尚未录入确认意见，请补充后再提交`, 'err')
+    toast(`有 ${missing.length} 个退回补正项目尚未录入原因，请补充后再提交`, 'err')
     return
   }
   const count = batch.rows.length
@@ -970,7 +998,7 @@ async function submitBatch() {
   })
   batch.show = false
   selected.value = []
-  toast(`一键复核完成：${count} 个项目已提交整体结论并归档`)
+  toast(`一键复核完成：${count} 个项目已提交结论并按审核层级流转`)
   await refreshTasks()
   await loadRows()
 }

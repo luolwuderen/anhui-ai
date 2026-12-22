@@ -43,7 +43,7 @@ export const NODE_ICONS: Record<string, string> = {
 }
 
 export const NODE_DESCRIPTIONS: Record<string, string> = {
-  input: '接入 PDF/Word/Excel/图片材料，对接债务模块推送数据',
+  input: '接入 PDF/Word/Excel/图片材料，对接中间库推送数据',
   file: '按地址读取材料字节与摘要，文本类直接输出正文',
   fmt: '多格式统一归一化，转换标准文档流',
   ocr: '扫描件/图片文字识别，输出文本与坐标',
@@ -58,7 +58,7 @@ export const NODE_DESCRIPTIONS: Record<string, string> = {
   cond: '多条件判断 · 按表达式路由到不同分支',
   fork: '并行处理 · 同时调度多个下游分支执行',
   agg: '汇总各分支结论 · 风险等级判定',
-  output: '结构化结论回传债务模块 · 审核报告生成',
+  output: '结构化结论回传中间库 · 审核报告生成',
   subflow: '复用已发布流程 · 支持最多 5 层嵌套',
   dify: '调用 Dify 工作流应用 · 按输入模板传参并回填出参'
 }
