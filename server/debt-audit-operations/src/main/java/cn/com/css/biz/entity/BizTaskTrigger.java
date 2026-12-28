@@ -36,6 +36,8 @@ public class BizTaskTrigger {
     private String triggerEvent;
     private String eventKey;
     private String eventBatch;
+    /** JSON 数组文本：本次 PROJECT_NEW 事件新归集的项目 ID；为空表示全量触发。 */
+    private String projectIds;
     private Integer delayMinutes;
     private LocalDateTime dueTime;
     private String status;

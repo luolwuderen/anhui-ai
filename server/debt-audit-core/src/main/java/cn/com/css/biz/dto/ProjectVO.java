@@ -17,5 +17,6 @@ public class ProjectVO {
     private String projectType;
     private String fundField;
     private BigDecimal applyAmount;
-    private Integer maturity;
+    private Integer materialCompleteness;
+    private String bondTerm;
 }

@@ -4,6 +4,7 @@ import cn.com.css.common.api.Result;
 import cn.com.css.system.audit.annotation.AuditLog;
 import cn.com.css.system.dto.DeptOverviewVO;
 import cn.com.css.system.dto.DeptRequest;
+import cn.com.css.system.dto.DeptSealLogVO;
 import cn.com.css.system.entity.SysDept;
 import cn.com.css.system.service.DeptService;
 import jakarta.validation.Valid;
@@ -106,6 +107,12 @@ public class DeptController {
                 .header(HttpHeaders.CACHE_CONTROL, "no-store")
                 .contentType(mediaType)
                 .body(new FileSystemResource(file.path()));
+    }
+
+    @GetMapping("/{id}/seal/logs")
+    @PreAuthorize("hasAnyAuthority('system:user:list', 'system:dept:update')")
+    public Result<List<DeptSealLogVO>> sealLogs(@PathVariable Long id) {
+        return Result.ok(deptService.listSealLogs(id));
     }
 
     @DeleteMapping("/{id}/seal")

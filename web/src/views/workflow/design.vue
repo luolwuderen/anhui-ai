@@ -18,9 +18,8 @@
           </div>
         </div>
         <div class="row-flex" style="display: flex; align-items: center; gap: 18px; margin-bottom: 14px">
-          <button v-perm="'workflow:save'" class="btn primary small" @click="openCreate">＋ 新建流程</button>
-          <button class="btn ghost small" title="流程编排已在 Dify 中维护" @click="openDify()">
-            Dify 编排
+          <button v-perm="'workflow:save'" class="btn primary small" title="创建流程并进入画布编排" @click="openCreate()">
+            ＋ 新建流程
           </button>
           <input v-model="keyword" class="wf-search" placeholder="搜索流程名称…" />
           <span class="wf-list-hint">共 {{ filtered.length }} 个流程</span>
@@ -34,14 +33,14 @@
               <th style="width: 64px">节点数</th>
               <th style="width: 110px">最近运行</th>
               <th style="width: 130px">更新时间</th>
-              <th style="width: 180px">操作</th>
+              <th style="width: 250px">操作</th>
             </tr>
           </thead>
           <tbody>
             <tr v-for="item in filtered" :key="item.id">
               <td>
-                <b class="wf-name" @click="openFlow(item)">{{ item.name }}</b>
-                <div class="wf-desc" :title="item.description || ''">{{ item.description || '—' }}</div>
+                <b class="wf-name" @click="openDify(item.id)">{{ item.name }}</b>
+                <div v-if="item.description" class="wf-desc" :title="item.description">{{ item.description }}</div>
               </td>
               <td>{{ item.version }}</td>
               <td>
@@ -55,7 +54,7 @@
                 {{ shortTime(item.updateTime) }}
               </td>
               <td class="wf-ops">
-                <a @click="openFlow(item)">{{ item.status === 'ENABLED' ? '查看' : '编排' }}</a>
+                <a @click="openDify(item.id)">查看</a>
                 <template v-if="item.status !== 'ENABLED'">
                   <i>·</i>
                   <a v-perm="'workflow:publish'" @click="quickPublish(item)">启用</a>
@@ -99,8 +98,8 @@
           </span>
           <span class="row-flex" style="gap: 8px">
             <button class="btn ghost small" @click="checkFlow">校验</button>
-            <button class="btn ghost small" title="在 Dify 中编排该流程" @click="openDify(current.id)">
-              Dify 编排
+            <button class="btn ghost small" title="打开可视化流程画布" @click="openDify(current.id)">
+              可视化编排
             </button>
             <button v-perm="'workflow:run'" class="btn ghost small" @click="openRun">▶ 试运行</button>
             <button v-perm="'workflow:run'" class="btn ghost small" @click="openDebug">⛯ 调试</button>
@@ -142,7 +141,7 @@
           <div class="wf-tab" :class="{ active: tab === 'trace' }" @click="openTraceTab">
             执行追踪与审计
           </div>
-          <div class="wf-tab" :class="{ active: tab === 'config' }" @click="openConfigTab">
+          <div class="wf-tab" :class="{ active: tab === 'config' }" @click="tab = 'config'">
             模型与置信度配置
           </div>
         </div>
@@ -347,214 +346,7 @@
           </div>
         </div>
 
-        <div v-show="tab === 'config'" class="wf-cfg">
-          <div class="wf-cfg-grid">
-            <div>
-              <div class="ext-head" style="margin-bottom: 12px">
-                <div>
-                  <div class="ext-title">知识库列表</div>
-                </div>
-              </div>
-              <table>
-                <thead>
-                  <tr>
-                    <th>知识库名称</th>
-                    <th style="width: 62px">文件数</th>
-                    <th style="width: 62px">片段数</th>
-                    <th style="width: 70px">状态</th>
-                    <th style="width: 108px">更新时间</th>
-                    <th style="width: 118px">操作</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="lib in cfg.kbLibs" :key="lib.id">
-                    <td>{{ lib.name }}</td>
-                    <td>{{ lib.fileCount || 0 }}</td>
-                    <td>{{ (lib.chunkCount || 0).toLocaleString() }}</td>
-                    <td>
-                      <span class="tag" :class="lib.status === 'ENABLED' ? 'green' : 'gray'">
-                        {{ lib.status === 'ENABLED' ? '启用' : '停用' }}
-                      </span>
-                    </td>
-                    <td>{{ shortTime(lib.updateTime) }}</td>
-                    <td class="wf-kb-ops">
-                      <a @click="gotoKb(lib.id)">查看文件</a><i>·</i><a @click="openKbTest(lib)">检索测试</a>
-                    </td>
-                  </tr>
-                  <tr v-if="!cfg.kbLibs.length">
-                    <td colspan="6" class="wf-empty-row">{{ cfg.kbNote }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-
-            <div>
-              <div class="ext-head" style="margin-bottom: 12px">
-                <div>
-                  <div class="ext-title">模型与检索配置</div>
-                </div>
-              </div>
-              <div class="field">
-                <label>文档解析服务</label>
-                <input :value="cfg.parseText" readonly style="background: #f7f9fc; color: #4b5563" />
-              </div>
-              <div class="field">
-                <label>小模型（分类 / 敏感词 / 多模态）</label>
-                <input :value="cfg.modelText" readonly style="background: #f7f9fc; color: #4b5563" />
-              </div>
-              <div class="form-grid">
-                <div class="field">
-                  <label>向量模型</label>
-                  <input :value="cfg.vectorText" readonly style="background: #f7f9fc; color: #4b5563" />
-                </div>
-                <div class="field">
-                  <label>检索策略</label>
-                  <input
-                    value="语义 + 关键词混合检索（未接入向量服务时回落关键词检索）"
-                    readonly
-                    style="background: #f7f9fc; color: #4b5563"
-                  />
-                </div>
-              </div>
-              <div class="field">
-                <label>配置入口</label>
-                <a style="font-size: 12.5px" @click="gotoAiConfig">
-                  前往「AI 服务配置」维护地址、密钥与模型参数
-                </a>
-              </div>
-            </div>
-          </div>
-
-          <div class="cw-panel">
-            <div class="cw-head">
-              <div class="ext-title">置信度策略</div>
-              <div class="cw-sum" :class="{ bad: !weightsValid }">权重合计 {{ weightSumText }}</div>
-            </div>
-            <div class="cw-grid">
-              <div v-for="item in weightDefs" :key="item.key" class="cw-card">
-                <div class="cw-h"><span class="cw-dot" :class="item.color"></span>{{ item.label }}</div>
-                <div class="cw-in">
-                  <input v-model="weights[item.key]" />
-                  <span class="cw-unit">0~1</span>
-                </div>
-                <div class="cw-d">{{ item.desc }}</div>
-              </div>
-            </div>
-            <div class="cw-bar">
-              <i v-for="(seg, index) in barSegments" :key="index" :class="seg.color" :style="{ width: seg.width }">
-                <b v-if="seg.pct >= 8">{{ seg.pct }}%</b>
-              </i>
-            </div>
-            <div class="cw-foot">
-              <span v-if="!weightsValid" class="cw-warn">权重合计须等于 1.00</span>
-              <span v-else-if="!weightsReady" class="cw-warn">未找到权重参数，请先在参数配置中初始化 ai.confidence.weight_*</span>
-              <button
-                v-perm="'system:param:update'"
-                class="btn primary small"
-                :disabled="!weightsValid || !weightsReady || savingWeights"
-                @click="saveWeights"
-              >
-                {{ savingWeights ? '保存中…' : '保存策略' }}
-              </button>
-            </div>
-          </div>
-
-          <div class="ext-head" style="margin: 20px 0 10px">
-            <div>
-              <div class="ext-title">置信度阈值</div>
-            </div>
-          </div>
-          <table>
-            <thead>
-              <tr>
-                <th style="width: 240px">参数键</th>
-                <th>说明</th>
-                <th style="width: 110px">当前值</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr v-for="row in cfg.thresholds" :key="row.key">
-                <td>{{ row.key }}</td>
-                <td>{{ row.name || '—' }}</td>
-                <td>{{ row.value }}</td>
-              </tr>
-              <tr v-if="!cfg.thresholds.length">
-                <td colspan="3" class="wf-empty-row">{{ cfg.paramNote }}</td>
-              </tr>
-            </tbody>
-          </table>
-
-          <div class="ext-head" style="margin: 20px 0 12px">
-            <div>
-              <div class="ext-title">审核结果输出规范</div>
-            </div>
-          </div>
-          <pre class="wf-schema">{
-  "rule_id": "R-2026-025",
-  "conclusion": "pass | fail | insufficient",
-  "risk_level": "low | medium | high",
-  "basis": [{ "type": "policy | material | data", "ref": "文件+页码+段落", "quote": "政策原文" }],
-  "analysis": "分析过程简述（≤200 字）",
-  "suggestions": ["建议人工复核要点"],
-  "confidence": 0.0
-}</pre>
-        </div>
-
-        <!-- 知识库检索测试 -->
-        <div v-if="kbTest.show" class="modal-mask" @click.self="kbTest.show = false">
-          <div class="modal" style="width: 720px">
-            <div class="modal-head">
-              检索测试 · {{ kbTest.libName }}
-              <span class="x" @click="kbTest.show = false">✕</span>
-            </div>
-            <div class="modal-body">
-              <div class="kb-test-row">
-                <input
-                  v-model="kbTest.query"
-                  class="search"
-                  style="flex: 1"
-                  placeholder="输入测试问题，如：本息覆盖倍数的监管要求是多少？"
-                  @keydown.enter="runKbTest"
-                />
-                <button class="btn primary small" :disabled="kbTest.loading" @click="runKbTest">
-                  {{ kbTest.loading ? '检索中…' : '检索' }}
-                </button>
-              </div>
-              <table style="margin-top: 12px">
-                <thead>
-                  <tr>
-                    <th>命中片段</th>
-                    <th style="width: 210px">来源</th>
-                    <th style="width: 64px">得分</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="(row, index) in kbTest.rows" :key="index">
-                    <td class="kb-test-snippet">{{ row.content }}</td>
-                    <td>
-                      {{ row.docName || '—' }}
-                      <div class="kb-test-src">
-                        {{ [row.section, row.pageNo ? `P${row.pageNo}` : ''].filter(Boolean).join(' · ') || '—' }}
-                      </div>
-                    </td>
-                    <td>{{ row.score == null ? '—' : Number(row.score).toFixed(2) }}</td>
-                  </tr>
-                  <tr v-if="kbTest.loading">
-                    <td colspan="3" class="wf-empty-row">检索中…</td>
-                  </tr>
-                  <tr v-else-if="!kbTest.rows.length">
-                    <td colspan="3" class="wf-empty-row">
-                      {{ kbTest.searched ? '未命中片段，可换关键词或确认知识库已启用并完成索引' : '输入问题后点击检索' }}
-                    </td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <div class="modal-foot">
-              <button class="btn ghost small" @click="kbTest.show = false">关闭</button>
-            </div>
-          </div>
-        </div>
+        <WorkflowModelConfig :active="tab === 'config'" />
       </div>
     </template>
 
@@ -685,18 +477,6 @@
             <label>流程说明</label>
             <textarea v-model="createState.description" rows="2" placeholder="简述该流程的适用场景与评审目标（选填）"></textarea>
           </div>
-          <div class="field">
-            <label>初始化方式</label>
-            <select v-model="createState.mode">
-              <option value="blank">空白画布 · 数据接入 → 结果输出</option>
-              <option v-for="item in list" :key="item.id" :value="String(item.id)">
-                复制现有流程 · {{ item.name }}（{{ item.nodeCount }} 节点）
-              </option>
-            </select>
-          </div>
-          <div class="wf-modal-tip">
-            创建后进入流程详情：从左侧节点库点击或拖拽添加节点，开启「连线模式」建立执行链路并配置参数映射，最后「保存草稿」或「启用」生效。
-          </div>
         </div>
         <div class="wf-modal-ft">
           <button class="btn ghost small" @click="createState.open = false">取消</button>
@@ -778,12 +558,11 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
-import { useRouter } from 'vue-router'
-import { fetchDicts, fetchParams, updateParam } from '@/api/system'
-import { fetchKbLibs, searchKb } from '@/api/kb'
-import { fetchAiServices } from '@/api/ai'
+import { useRoute, useRouter } from 'vue-router'
+import { fetchDicts } from '@/api/system'
 import {
   cancelWorkflowRun,
+  bindWorkflowDifyApp,
   createWorkflow,
   debugWorkflowNode,
   debugWorkflowRun,
@@ -809,6 +588,7 @@ import {
 import { dictLabel, type DictMap } from '@/utils/dict'
 import { toast } from '@/utils/feedback'
 import WorkflowCanvas from './WorkflowCanvas.vue'
+import WorkflowModelConfig from './WorkflowModelConfig.vue'
 import WorkflowStepEditor from './WorkflowStepEditor.vue'
 import WorkflowStepTrace from './WorkflowStepTrace.vue'
 import { localCheck, minimalDefinition, normalizeDefinition } from './workflowCanvas'
@@ -834,193 +614,8 @@ const definition = ref<WorkflowDefinition>(normalizeDefinition())
 const canvasKey = ref(0)
 const tab = ref<'design' | 'steps' | 'trace' | 'config'>('design')
 const router = useRouter()
+const route = useRoute()
 
-const CONFIDENCE_PREFIX = 'ai.confidence.'
-const cfg = reactive({
-  loaded: false,
-  loading: false,
-  kbLibs: [] as any[],
-  kbNote: '读取知识库…',
-  thresholds: [] as { key: string; name: string; value: string }[],
-  paramNote: '读取系统参数…',
-  parseText: '—',
-  modelText: '—',
-  vectorText: '—'
-})
-
-/** 置信度策略三项权重：键与说明对齐原型，值来自 ai.confidence.weight_* 参数 */
-const weightDefs = [
-  { key: 'model', label: '模型自评权重', desc: 'AI 输出结论时自报的把握程度', color: 'c1' },
-  { key: 'consistency', label: '原文一致性权重', desc: '结论与材料原文、政策条款的语义一致性', color: 'c2' },
-  { key: 'format', label: '格式与规则校验权重', desc: '格式规范、印章、字段规则等确定性校验通过率', color: 'c3' }
-] as const
-const weights = reactive<Record<string, string>>({ model: '', consistency: '', format: '' })
-const weightParamIds = reactive<Record<string, number | null>>({ model: null, consistency: null, format: null })
-const savingWeights = ref(false)
-
-const weightValues = computed(() =>
-  weightDefs.map((item) => {
-    const value = Number(weights[item.key])
-    return Number.isFinite(value) ? value : 0
-  })
-)
-const weightSum = computed(() => weightValues.value.reduce((sum, value) => sum + value, 0))
-const weightSumText = computed(() => weightSum.value.toFixed(2))
-const weightsValid = computed(
-  () => weightValues.value.every((value) => value >= 0 && value <= 1) && Math.abs(weightSum.value - 1) < 0.001
-)
-const weightsReady = computed(() => weightDefs.every((item) => weightParamIds[item.key]))
-const barSegments = computed(() => {
-  const total = weightSum.value || 1
-  return weightDefs.map((item, index) => ({
-    color: item.color,
-    pct: Math.round((weightValues.value[index] / total) * 100),
-    width: `${(weightValues.value[index] / total) * 100}%`
-  }))
-})
-
-const kbTest = reactive({
-  show: false,
-  libId: 0,
-  libName: '',
-  query: '',
-  loading: false,
-  searched: false,
-  rows: [] as any[]
-})
-
-function openKbTest(lib: any) {
-  kbTest.libId = lib.id
-  kbTest.libName = lib.name
-  kbTest.query = ''
-  kbTest.rows = []
-  kbTest.searched = false
-  kbTest.show = true
-}
-
-async function runKbTest() {
-  const query = kbTest.query.trim()
-  if (!query) {
-    toast('请输入测试问题')
-    return
-  }
-  kbTest.loading = true
-  try {
-    const rows = await searchKb({ query, libId: kbTest.libId, topK: 5 })
-    kbTest.rows = Array.isArray(rows) ? rows : []
-    kbTest.searched = true
-  } catch (e: any) {
-    kbTest.rows = []
-    kbTest.searched = true
-    toast(e?.message || '检索失败，请稍后重试')
-  } finally {
-    kbTest.loading = false
-  }
-}
-
-/** 保存置信度策略：逐项写回参数，合计不为 1.00 时不允许保存 */
-async function saveWeights() {
-  if (!weightsValid.value) {
-    toast('权重合计须等于 1.00')
-    return
-  }
-  savingWeights.value = true
-  try {
-    for (const item of weightDefs) {
-      const id = weightParamIds[item.key]
-      if (!id) {
-        continue
-      }
-      await updateParam(id, String(Number(weights[item.key]).toFixed(2)))
-    }
-    toast('置信度策略已保存，后续执行按新权重复算')
-    cfg.loaded = false
-    await loadConfigTab()
-  } catch (e: any) {
-    toast(e?.message || '权重保存失败')
-  } finally {
-    savingWeights.value = false
-  }
-}
-
-/** 第三页签数据：知识库、AI 服务配置、置信度阈值均取真实接口，接口不可用时如实提示 */
-async function loadConfigTab() {
-  if (cfg.loaded || cfg.loading) {
-    return
-  }
-  cfg.loading = true
-  try {
-    const [libs, services, params] = await Promise.all([
-      fetchKbLibs().catch(() => null),
-      fetchAiServices().catch(() => null),
-      fetchParams().catch(() => null)
-    ])
-    if (Array.isArray(libs)) {
-      cfg.kbLibs = libs
-      cfg.kbNote = '暂无可见知识库'
-    } else {
-      cfg.kbNote = '无权限查看知识库，请联系管理员授权'
-    }
-    if (Array.isArray(services)) {
-      const byCode = (code: string) => services.find((item: any) => item.code === code)
-      const text = (item: any) => {
-        if (!item) {
-          return '未配置'
-        }
-        if (!item.baseUrl) {
-          return `${item.name || ''} 未配置接入地址（运行时按降级规则处理）`
-        }
-        const model = item.model ? ` · ${item.model}` : ''
-        return `${item.name || ''} · ${item.baseUrl}${model}${item.usable ? '' : '（不可用，运行时降级）'}`
-      }
-      cfg.parseText = text(byCode('parse'))
-      const small = byCode('small-model')
-      cfg.modelText = small
-        ? [small.classifyModel, small.sensitiveModel, small.multimodalModel].filter(Boolean).join(' / ') ||
-          small.model ||
-          '未配置模型名'
-        : '未配置'
-      cfg.vectorText = byCode('similarity')?.model || '未配置'
-    } else {
-      cfg.parseText = '无权限查看，请联系管理员授权'
-      cfg.modelText = '无权限查看'
-      cfg.vectorText = '无权限查看'
-    }
-    if (Array.isArray(params)) {
-      const confidenceParams = params.filter((item: any) =>
-        String(item.paramKey || '').startsWith(CONFIDENCE_PREFIX)
-      )
-      cfg.thresholds = confidenceParams
-        .filter((item: any) => !String(item.paramKey).startsWith(`${CONFIDENCE_PREFIX}weight_`))
-        .map((item: any) => ({ key: item.paramKey, name: item.paramName, value: item.paramValue }))
-      weightDefs.forEach((def) => {
-        const param = confidenceParams.find(
-          (item: any) => item.paramKey === `${CONFIDENCE_PREFIX}weight_${def.key}`
-        )
-        weightParamIds[def.key] = param ? param.id : null
-        weights[def.key] = param ? String(param.paramValue ?? '') : ''
-      })
-      cfg.paramNote = '暂无 ai.confidence.* 参数，运行时按默认阈值处理'
-    } else {
-      cfg.paramNote = '无权限查看系统参数，请联系管理员授权'
-      weightDefs.forEach((def) => {
-        weightParamIds[def.key] = null
-        weights[def.key] = ''
-      })
-    }
-    cfg.loaded = true
-  } finally {
-    cfg.loading = false
-  }
-}
-
-function gotoKb(libId: number) {
-  router.push({ path: '/kb', query: { libId: String(libId) } })
-}
-
-function gotoAiConfig() {
-  router.push('/ai/service-config')
-}
 const dirty = ref(false)
 const runs = ref<WorkflowRun[]>([])
 const traceRun = ref<WorkflowRun | null>(null)
@@ -1045,8 +640,7 @@ const debugNodeRunning = ref(false)
 const createState = ref({
   open: false,
   name: '',
-  description: '',
-  mode: 'blank'
+  description: ''
 })
 const creating = ref(false)
 
@@ -1067,25 +661,28 @@ const confirmState = ref<{
 
 const readonly = computed(() => current.value?.status === 'ENABLED')
 
+/** 列表只对外暴露 Dify 引擎流程；LOCAL 存量流程仍保留在接口和数据中，不作为新建/编排入口。 */
+const visibleList = computed(() => list.value.filter((item) => isDifyFlow(item)))
+
 const filtered = computed(() => {
   const query = keyword.value.trim().toLowerCase()
   if (!query) {
-    return list.value
+    return visibleList.value
   }
-  return list.value.filter((item) => item.name.toLowerCase().includes(query))
+  return visibleList.value.filter((item) => item.name.toLowerCase().includes(query))
 })
 
 const stats = computed(() => {
-  const enabled = list.value.filter((item) => item.status === 'ENABLED').length
-  const draft = list.value.filter((item) => item.status === 'DRAFT').length
-  const disabled = list.value.filter((item) => item.status === 'DISABLED').length
+  const enabled = visibleList.value.filter((item) => item.status === 'ENABLED').length
+  const draft = visibleList.value.filter((item) => item.status === 'DRAFT').length
+  const disabled = visibleList.value.filter((item) => item.status === 'DISABLED').length
   return [
     {
       key: 'total',
       icon: '◫',
       bg: '#EAF2FC',
       color: '#1B7FB8',
-      value: list.value.length,
+      value: visibleList.value.length,
       label: '流程总数'
     },
     {
@@ -1142,6 +739,12 @@ const traceStart = computed(() => {
 onMounted(async () => {
   try {
     await Promise.all([loadDicts(), loadList()])
+    // 存量本地高级画布不再展示入口；保留 workflowId/id 直达参数，便于历史链接和运维排查。
+    const queryId = Number(route.query.workflowId || route.query.id)
+    if (Number.isInteger(queryId) && queryId > 0) {
+      const target = list.value.find((item) => item.id === queryId)
+      if (target) await openFlowOrDify(target)
+    }
   } catch {
     // 请求层已提示失败原因
   }
@@ -1202,6 +805,10 @@ function showIssues(issues: WorkflowIssue[]) {
 
 async function openFlow(item: WorkflowItem) {
   const detail = await fetchWorkflow(item.id)
+  if (detail.engineType === 'DIFY') {
+    openDify(detail.id)
+    return
+  }
   current.value = detail
   definition.value = normalizeDefinition(detail.definition)
   canvasKey.value += 1
@@ -1265,11 +872,6 @@ async function onStepConfigChanged() {
 function openTraceTab() {
   tab.value = 'trace'
   loadRuns()
-}
-
-function openConfigTab() {
-  tab.value = 'config'
-  loadConfigTab()
 }
 
 async function checkFlow() {
@@ -1399,8 +1001,20 @@ function runConfirm() {
   }
 }
 
+function isDifyFlow(item?: WorkflowItem | null) {
+  return item?.engineType === 'DIFY'
+}
+
+function openFlowOrDify(item: WorkflowItem) {
+  if (isDifyFlow(item)) {
+    openDify(item.id)
+    return
+  }
+  void openFlow(item)
+}
+
 function openCreate() {
-  createState.value = { open: true, name: '', description: '', mode: 'blank' }
+  createState.value = { open: true, name: '', description: '' }
 }
 
 async function submitCreate() {
@@ -1412,34 +1026,24 @@ async function submitCreate() {
   creating.value = true
   try {
     const description = createState.value.description.trim()
-    let draft =
-      createState.value.mode === 'blank'
-        ? minimalDefinition(name, description)
-        : normalizeDefinition()
-    if (createState.value.mode !== 'blank') {
-      const source = await fetchWorkflow(Number(createState.value.mode))
-      draft = normalizeDefinition({
-        name,
-        description: description || source.description || '',
-        failStrategy: source.definition?.failStrategy,
-        nodes: source.definition?.nodes || [],
-        edges: source.definition?.edges || []
-      })
-    }
+    const draft = minimalDefinition(name, description)
     const created = await createWorkflow({
       name,
       description: draft.description || description,
       failStrategy: draft.failStrategy || 'ABORT',
       nodes: draft.nodes,
       edges: draft.edges,
-      changeNote: '新建流程'
+      changeNote: '新建流程初始化记录'
     })
+
+    await bindWorkflowDifyApp(created.id)
     createState.value.open = false
     await loadList()
-    await openFlow(created)
-    toast(`已创建流程「${created.name}」（${created.version}）`)
+    toast(`流程「${created.name}」已创建`)
+    openDify(created.id)
   } catch {
-    // 请求层已提示失败原因
+    // 请求层已提示失败原因；绑定失败时保留流程记录，可从 Dify 页面重试绑定
+    await loadList().catch(() => undefined)
   } finally {
     creating.value = false
   }
@@ -1452,13 +1056,20 @@ function openRun() {
   runState.value = { open: true, running: false, runId: 0, input: '{}' }
 }
 
-/** 跳转 Dify 编排页：携带流程编号用于把 Dify 运行记录挂到本地流程上。 */
-function openDify(flowId?: number) {
+/** 跳转 Dify 编排页：携带流程编号用于加载独立应用并把运行记录挂到本地流程上。 */
+function openDify(flowId?: number, autoRun = false) {
   const id = flowId ?? current.value?.id
-  router.push(id ? { path: '/workflow/dify', query: { workflowId: String(id) } } : '/workflow/dify')
+  const query: Record<string, string> = {}
+  if (id) query.workflowId = String(id)
+  if (autoRun) query.run = '1'
+  router.push({ path: '/workflow/dify', query })
 }
 
 async function quickRun(item: WorkflowItem) {
+  if (isDifyFlow(item)) {
+    openDify(item.id, true)
+    return
+  }
   try {
     await openFlow(item)
   } catch {
@@ -2776,202 +2387,6 @@ async function runDebugNode() {
   color: #185fa5;
 }
 
-.wf-cfg {
-  padding: 16px;
-}
-
-.wf-cfg-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 18px;
-  align-items: start;
-}
-
-.wf-schema {
-  margin: 0;
-  padding: 14px 16px;
-  background: #f7f8fa;
-  border: 1px solid #e7eaf0;
-  border-radius: 10px;
-  font-size: 12px;
-  line-height: 1.9;
-  color: #374151;
-  overflow: auto;
-}
-
-@media (max-width: 1200px) {
-  .wf-cfg-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-}
-
-/* 置信度策略与知识库检索测试 */
-.cw-panel {
-  margin-top: 20px;
-  padding: 14px 16px;
-  border: 1px solid #e8eaef;
-  border-radius: 12px;
-  background: #fbfcfd;
-}
-
-.cw-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin-bottom: 12px;
-}
-
-.cw-sum {
-  font-size: 11.5px;
-  color: #0f6e56;
-  background: #eaf6f1;
-  border: 1px solid #cfe9de;
-  border-radius: 999px;
-  padding: 2px 10px;
-}
-
-.cw-sum.bad {
-  color: #b42318;
-  background: #fdf3f2;
-  border-color: #f3d2ce;
-}
-
-.cw-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 12px;
-}
-
-.cw-card {
-  background: #fff;
-  border: 1px solid #e7eaf0;
-  border-radius: 10px;
-  padding: 10px 12px;
-}
-
-.cw-h {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  color: #374151;
-}
-
-.cw-dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 2px;
-  background: #185fa5;
-}
-
-.cw-dot.c2 {
-  background: #0f6e56;
-}
-
-.cw-dot.c3 {
-  background: #c98a00;
-}
-
-.cw-in {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin: 8px 0 6px;
-}
-
-.cw-in input {
-  width: 84px;
-  height: 28px;
-  border: 1px solid #d5d3c8;
-  border-radius: 6px;
-  padding: 0 8px;
-  font-size: 12.5px;
-  font-weight: 600;
-  color: #185fa5;
-  font-family: inherit;
-}
-
-.cw-unit {
-  font-size: 11px;
-  color: #9ca3af;
-}
-
-.cw-d {
-  font-size: 11.5px;
-  color: #6b7280;
-  line-height: 1.6;
-}
-
-.cw-bar {
-  display: flex;
-  height: 22px;
-  border-radius: 6px;
-  overflow: hidden;
-  margin: 14px 0 10px;
-  background: #eef1f5;
-}
-
-.cw-bar i {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-style: normal;
-  color: #fff;
-  font-size: 10.5px;
-  transition: width 0.2s;
-}
-
-.cw-bar i.c1 {
-  background: #185fa5;
-}
-
-.cw-bar i.c2 {
-  background: #0f6e56;
-}
-
-.cw-bar i.c3 {
-  background: #c98a00;
-}
-
-.cw-bar b {
-  font-weight: 600;
-}
-
-.cw-foot {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-}
-
-.cw-warn {
-  margin-right: auto;
-  font-size: 11.5px;
-  color: #b42318;
-}
-
-.kb-test-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.kb-test-snippet {
-  color: #374151;
-  line-height: 1.7;
-}
-
-.kb-test-src {
-  margin-top: 2px;
-  font-size: 11.5px;
-  color: #9ca3af;
-}
-
-.wf-kb-ops i {
-  margin: 0 4px;
-  color: #d0d5dd;
-  font-style: normal;
-}
 </style>
 
 <style scoped>

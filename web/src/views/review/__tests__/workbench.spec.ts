@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   fetchReviewTasks: vi.fn(),
   fetchReviewProjects: vi.fn(),
   fetchReviewDetail: vi.fn(),
+  fetchReviewReport: vi.fn(),
   confirmReviewItem: vi.fn(),
   submitReview: vi.fn(),
   batchReview: vi.fn(),
@@ -17,6 +18,7 @@ vi.mock('@/api/review', () => ({
   fetchReviewTasks: mocks.fetchReviewTasks,
   fetchReviewProjects: mocks.fetchReviewProjects,
   fetchReviewDetail: mocks.fetchReviewDetail,
+  fetchReviewReport: mocks.fetchReviewReport,
   confirmReviewItem: mocks.confirmReviewItem,
   submitReview: mocks.submitReview,
   batchReview: mocks.batchReview
@@ -142,6 +144,12 @@ const detail = {
       sort: 2
     }
   ],
+  conclusionElems: [
+    { code: 'BASIS', name: '判定依据', elemType: 'TEXT' },
+    { code: 'LOC', name: '问题定位', elemType: 'TEXT' },
+    { code: 'HINT', name: '规则提示信息', elemType: 'TEXT' },
+    { code: 'SUMMARY', name: 'AI 分析摘要', elemType: 'TEXT' }
+  ],
   trail: [{ time: '2026-12-10 14:03:00', text: 'AI 辅审完成：建议通过 1 项 / 建议不通过 1 项' }]
 }
 
@@ -168,6 +176,16 @@ beforeEach(() => {
   mocks.fetchReviewTasks.mockResolvedValue(tasks)
   mocks.fetchReviewProjects.mockResolvedValue({ records: projectRows, total: projectRows.length })
   mocks.fetchReviewDetail.mockResolvedValue(detail)
+  mocks.fetchReviewReport.mockResolvedValue({
+    report: {
+      id: 21,
+      reportNo: 'RPT-3401002026011',
+      status: 'DRAFT',
+      generatedTime: '2026-12-23T10:20:00'
+    },
+    contentHtml: '<section class="report-paper"><h1>审核报告正文</h1></section>',
+    generatedTime: '2026-12-23T10:20:00'
+  })
   mocks.confirmReviewItem.mockResolvedValue(detail)
   mocks.submitReview.mockResolvedValue(undefined)
   mocks.batchReview.mockResolvedValue(2)
@@ -201,6 +219,11 @@ beforeEach(() => {
       { code: 'RETURN_COUNTY', name: '退回区县（同步中间库）' },
       { code: 'RETURN_CITY', name: '退回地市' },
       { code: 'REVIEW_DONE', name: '审核完成' }
+    ],
+    report_status: [
+      { code: 'DRAFT', name: '初稿' },
+      { code: 'FINAL', name: '终稿' },
+      { code: 'ARCHIVED', name: '已归档' }
     ]
   })
 })
@@ -215,7 +238,8 @@ describe('人工复核工作台（原型布局）', () => {
       'task_review_result',
       'review_risk_level',
       'alloc_flow_status',
-      'alloc_flow_node'
+      'alloc_flow_node',
+      'report_status'
     ])
     expect(wrapper.find('.rv-tb-t').text()).toBe('项目清单')
     expect(wrapper.find('.rv-task-sel').findAll('option').map((item) => item.text())).toEqual([
@@ -286,6 +310,56 @@ describe('人工复核工作台（原型布局）', () => {
     expect(wrapper.find('.review-item').text()).toContain('⚖ 评审规则：')
     expect(wrapper.findAll('.review-item')).toHaveLength(2)
     expect(wrapper.findAll('.review-item')[1].text()).toContain('本息覆盖倍数')
+    const labels = wrapper.findAll('.review-item')[0].findAll('.ce-grid .ce-lb').map((node) => node.text())
+    expect(labels).toEqual(['评审结论', '风险等级', '判定依据', '问题定位', '规则提示信息', 'AI 分析摘要'])
+  })
+
+  it('停用的结论要素不在复核详情中渲染，名称取配置', async () => {
+    mocks.fetchReviewDetail.mockResolvedValueOnce({
+      ...detail,
+      conclusionElems: [
+        { code: 'BASIS', name: '自定义判定依据', elemType: 'TEXT' },
+        { code: 'LOC', name: '问题定位', elemType: 'TEXT' }
+      ]
+    })
+    const wrapper = await mountWorkbench()
+
+    await wrapper.findAll('tbody tr')[0].trigger('click')
+    await flushPromises()
+
+    const firstItem = wrapper.findAll('.review-item')[0]
+    const labels = firstItem.findAll('.ce-grid .ce-lb').map((node) => node.text())
+    expect(labels).toEqual(['评审结论', '风险等级', '自定义判定依据', '问题定位'])
+    expect(firstItem.text()).toContain('经比对三处关键要素取值一致。')
+    expect(firstItem.text()).not.toContain('AI 仅输出规则执行结果与依据摘要。')
+    expect(firstItem.text()).not.toContain('规则 R-2026-062 执行完成')
+  })
+
+  it('复核弹框内可预览该项目的真实审核报告', async () => {
+    const wrapper = await mountWorkbench()
+    await wrapper.findAll('tbody tr')[0].trigger('click')
+    await flushPromises()
+
+    await wrapper.find('.rv-report-preview-btn').trigger('click')
+    await flushPromises()
+
+    expect(mocks.fetchReviewReport).toHaveBeenCalledWith(31)
+    expect(wrapper.find('.rv-report-drawer').exists()).toBe(true)
+    expect(wrapper.find('.rv-report-sub').text()).toContain('RPT-3401002026011')
+    expect(wrapper.find('.rv-report-sub').text()).toContain('初稿')
+    expect(wrapper.find('.rv-report-content').html()).toContain('审核报告正文')
+  })
+
+  it('报告尚不存在时关闭预览遮罩，错误提示交由请求拦截器', async () => {
+    mocks.fetchReviewReport.mockRejectedValueOnce(new Error('该复核项目尚未生成审核报告'))
+    const wrapper = await mountWorkbench()
+    await wrapper.findAll('tbody tr')[0].trigger('click')
+    await flushPromises()
+
+    await wrapper.find('.rv-report-preview-btn').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.rv-report-drawer').exists()).toBe(false)
   })
 
   it('确认审核项后调用接口并沉淀确认意见', async () => {

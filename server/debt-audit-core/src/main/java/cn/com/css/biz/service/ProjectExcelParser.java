@@ -27,7 +27,7 @@ import java.util.Map;
 public class ProjectExcelParser {
 
     private static final String[] HEADERS = {
-            "项目编码", "项目名称", "申报单位", "申请金额（万元）", "项目类型", "资金投向领域", "区划", "申报批次"
+            "项目编码", "项目名称", "申报单位", "申请金额（万元）", "项目类型", "资金投向领域", "区划", "申报批次", "债券期限"
     };
 
     public List<ProjectImportRow> parse(MultipartFile file) {
@@ -132,6 +132,7 @@ public class ProjectExcelParser {
         row.setFundField(values.get("资金投向领域"));
         row.setRegion(values.get("区划"));
         row.setBatch(values.get("申报批次"));
+        row.setBondTerm(trimToNull(values.get("债券期限")));
         String amount = values.get("申请金额（万元）");
         List<String> missing = new ArrayList<>();
         if (isBlank(row.getProjectCode())) {
@@ -187,5 +188,13 @@ public class ProjectExcelParser {
 
     private boolean isBlank(String value) {
         return value == null || value.isBlank();
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

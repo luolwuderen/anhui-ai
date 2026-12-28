@@ -50,8 +50,10 @@ public final class ReportHtmlRenderer {
         values.put("REGION", esc(project == null ? "—" : project.getRegion()));
         values.put("PROJECT_TYPE", esc(project == null ? "—" : projectTypeText(project)));
         values.put("APPLY_AMOUNT", esc(amountText(project == null ? null : project.getApplyAmount())));
-        values.put("MATURITY", esc(project == null || project.getMaturity() == null
-                ? "—" : project.getMaturity() + " 年"));
+        // MATURITY 是报告模板历史占位编码，业务含义为“债券期限”；新增 BOND_TERM 作为语义明确的别名。
+        String bondTerm = bondTermText(project);
+        values.put("MATURITY", esc(blankToDash(bondTerm)));
+        values.put("BOND_TERM", esc(blankToDash(bondTerm)));
         values.put("CONCLUSION", esc(conclusionText(report.getConclusion())));
         values.put("RISK_LEVEL", esc(riskText(report.getRiskLevel())));
         values.put("REVIEW_OPINION", esc(blankToDash(report.getRemark() != null
@@ -118,7 +120,7 @@ public final class ReportHtmlRenderer {
         row(sb, "申报单位", project == null ? "—" : project.getUnit(), "申报批次", report.getBatchName());
         row(sb, "项目类型", projectTypeText(project), "所属地区", project == null ? "—" : project.getRegion());
         row(sb, "本次申请金额", amountText(project == null ? null : project.getApplyAmount()),
-                "债券期限", project == null || project.getMaturity() == null ? "—" : project.getMaturity() + " 年");
+                "债券期限", bondTermText(project));
         row(sb, "审核方式", "AI 辅助审核 + 人工复核", "风险等级", riskText(report.getRiskLevel()));
         sb.append("</tbody></table>");
         return sb.toString();
@@ -311,6 +313,14 @@ public final class ReportHtmlRenderer {
             value = project.getFundField();
         }
         return blankToDash(value);
+    }
+
+    private static String bondTermText(BizProject project) {
+        if (project == null || project.getBondTerm() == null || project.getBondTerm().isBlank()) {
+            return "";
+        }
+        String value = project.getBondTerm().trim();
+        return value.matches("\\d+(\\.\\d+)?") ? value + " 年" : value;
     }
 
     private static String amountText(BigDecimal amount) {

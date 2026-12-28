@@ -3,6 +3,8 @@ package cn.com.css.biz.controller;
 import cn.com.css.auth.CurrentUserHolder;
 import cn.com.css.auth.LoginUser;
 import cn.com.css.biz.dto.RuleBatchRequest;
+import cn.com.css.biz.dto.RuleCategorySaveRequest;
+import cn.com.css.biz.entity.BizRuleCategory;
 import cn.com.css.biz.service.RuleCaseService;
 import cn.com.css.biz.service.RuleService;
 import org.junit.jupiter.api.AfterEach;
@@ -76,6 +78,35 @@ class RuleControllerTest {
 
         assertThat(response.getData().get("deleted")).isEqualTo(1);
         verify(ruleService).batchDelete(List.of(4L, 5L), "系统管理员");
+    }
+
+    @Test
+    @DisplayName("新增规则分类透传请求与操作人")
+    void shouldCreateCategory() {
+        login();
+        RuleCategorySaveRequest request = new RuleCategorySaveRequest();
+        request.setParentId(0L);
+        request.setName("收入类");
+        BizRuleCategory category = new BizRuleCategory();
+        category.setId(9L);
+        when(ruleService.createCategory(request, "系统管理员")).thenReturn(category);
+
+        var response = controller.createCategory(request);
+
+        assertThat(response.getData().getId()).isEqualTo(9L);
+        verify(ruleService).createCategory(request, "系统管理员");
+    }
+
+    @Test
+    @DisplayName("分类写接口复用规则新增、修改、删除权限点")
+    void shouldDeclareCategoryPermissions() throws Exception {
+        var create = RuleController.class.getMethod("createCategory", RuleCategorySaveRequest.class);
+        var update = RuleController.class.getMethod("updateCategory", Long.class, RuleCategorySaveRequest.class);
+        var delete = RuleController.class.getMethod("deleteCategory", Long.class);
+
+        assertThat(create.getAnnotation(PreAuthorize.class).value()).contains("rule:create");
+        assertThat(update.getAnnotation(PreAuthorize.class).value()).contains("rule:update");
+        assertThat(delete.getAnnotation(PreAuthorize.class).value()).contains("rule:delete");
     }
 
     @Test

@@ -251,7 +251,8 @@ public class OpenApiServiceImpl implements OpenApiService {
         vo.setProjectType(project.getProjectType());
         vo.setFundField(project.getFundField());
         vo.setApplyAmount(project.getApplyAmount());
-        vo.setMaturity(project.getMaturity());
+        vo.setMaterialCompleteness(project.getMaterialCompleteness());
+        vo.setBondTerm(project.getBondTerm());
         vo.setStatus(project.getStatus());
         vo.setCreateTime(project.getCreateTime());
         return vo;

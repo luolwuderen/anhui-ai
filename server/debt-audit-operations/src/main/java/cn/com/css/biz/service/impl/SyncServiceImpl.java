@@ -204,7 +204,11 @@ public class SyncServiceImpl implements SyncService {
     }
 
     /**
-     * 抽取落库成功后发布「批次数据就绪 / 新项目入库」事件，由任务事件触发监听器派发 AUTO 任务；
+     * 候选池抽取落库成功后只发布「批次数据就绪」事件。
+     *
+     * <p>这里写入的是 {@code biz_project_candidate} 候选池，并非正式项目；若此时发布
+     * {@code PROJECT_NEW} 并触发 AUTO 任务，执行清单还无法取到新项目。新项目入库事件改由
+     * {@code ProjectServiceImpl.importProjects} 在正式项目导入事务提交后发布，并携带项目 ID。
      * 事件派发异常不影响抽取结果，只记录日志。
      */
     private void publishDataReady(BizSyncLog syncLog, int success, int fail) {
@@ -214,8 +218,6 @@ public class SyncServiceImpl implements SyncService {
         String eventKey = syncLog.getBatchNo() == null ? String.valueOf(syncLog.getId()) : syncLog.getBatchNo();
         try {
             eventPublisher.publishEvent(new ProjectDataReadyEvent(ProjectDataReadyEvent.BATCH_READY,
-                    eventKey, syncLog.getMessage(), syncLog.getId(), success, fail, null, LocalDateTime.now()));
-            eventPublisher.publishEvent(new ProjectDataReadyEvent(ProjectDataReadyEvent.PROJECT_NEW,
                     eventKey, syncLog.getMessage(), syncLog.getId(), success, fail, null, LocalDateTime.now()));
         } catch (RuntimeException e) {
             LOG.warn("批次数据就绪事件派发失败：batch={}，{}", eventKey, e.getMessage());

@@ -20,8 +20,23 @@
       <button class="btn ghost small" @click="search">查询</button>
     </div>
 
-    <table id="exec-tb">
-      <thead>
+    <div class="tb-scroll exec-table-scroll">
+      <table id="exec-tb">
+        <colgroup>
+          <col style="width: 140px" />
+          <col style="width: 54px" />
+          <col style="width: 44px" />
+          <col style="width: 62px" />
+          <col style="width: 68px" />
+          <col style="width: 118px" />
+          <col class="col-time" style="width: 84px" />
+          <col class="col-time" style="width: 84px" />
+          <col style="width: 48px" />
+          <col style="width: 54px" />
+          <col span="6" style="width: 44px" />
+          <col class="col-actions" style="width: 76px" />
+        </colgroup>
+        <thead>
         <tr>
           <th rowspan="2">任务名称</th>
           <th rowspan="2">区划</th>
@@ -29,13 +44,13 @@
           <th rowspan="2">执行方式</th>
           <th rowspan="2">发布状态</th>
           <th rowspan="2" title="执行进度：以最近一轮已产出审核结果的项目占比计算">执行进度</th>
-          <th rowspan="2">开始时间</th>
-          <th rowspan="2">结束时间</th>
+          <th rowspan="2" class="col-time">开始时间</th>
+          <th rowspan="2" class="col-time">结束时间</th>
           <th rowspan="2">耗时</th>
           <th rowspan="2">当前轮次</th>
           <th colspan="3" style="text-align: center">上轮结果</th>
           <th colspan="3" style="text-align: center">人工复核情况</th>
-          <th rowspan="2">操作</th>
+          <th rowspan="2" class="col-actions">操作</th>
         </tr>
         <tr>
           <th class="sub">建议通过</th>
@@ -64,8 +79,20 @@
               {{ execText(row.execStatus) }}
             </span>
           </td>
-          <td class="time-cell">{{ formatDateTime(row.startTime) }}</td>
-          <td class="time-cell">{{ formatDateTime(row.endTime) }}</td>
+          <td class="time-cell">
+            <template v-if="row.startTime">
+              <span class="time-date">{{ datePart(row.startTime) }}</span>
+              <span class="time-clock">{{ timePart(row.startTime) }}</span>
+            </template>
+            <template v-else>—</template>
+          </td>
+          <td class="time-cell">
+            <template v-if="row.endTime">
+              <span class="time-date">{{ datePart(row.endTime) }}</span>
+              <span class="time-clock">{{ timePart(row.endTime) }}</span>
+            </template>
+            <template v-else>—</template>
+          </td>
           <td>
             <span :class="durationClass(row)">{{ durationText(row) }}</span>
           </td>
@@ -78,21 +105,23 @@
           <td class="num" style="color: #5f5e5a">{{ row.pendingReviewCount ?? 0 }}</td>
           <td class="num" style="color: #854f0b">{{ row.doingReviewCount ?? 0 }}</td>
           <td class="num" style="color: #0f6e56">{{ row.doneReviewCount ?? 0 }}</td>
-          <td>
-            <template v-if="row.publishStatus === 'DISABLED'">
-              <a @click="openRecords(row)">执行记录</a>
-            </template>
-            <template v-else-if="row.execStatus === 'NOT_STARTED'">
-              <a v-perm="'exec:run'" @click="openRun(row)">执行任务</a>
-            </template>
-            <template v-else-if="row.execStatus === 'RUNNING'">
-              <a v-perm="'exec:stop'" @click="stop(row)">终止执行</a> ·
-              <a @click="openRecords(row)">执行记录</a>
-            </template>
-            <template v-else>
-              <a v-perm="'exec:run'" @click="openRun(row)">重新执行</a> ·
-              <a @click="openRecords(row)">执行记录</a>
-            </template>
+          <td class="col-actions">
+            <div class="row-actions">
+              <template v-if="row.publishStatus === 'DISABLED'">
+                <a @click="openRecords(row)">执行记录</a>
+              </template>
+              <template v-else-if="row.execStatus === 'NOT_STARTED'">
+                <a v-perm="'exec:run'" @click="openRun(row)">执行任务</a>
+              </template>
+              <template v-else-if="row.execStatus === 'RUNNING'">
+                <a v-perm="'exec:stop'" @click="stop(row)">终止执行</a>
+                <a @click="openRecords(row)">执行记录</a>
+              </template>
+              <template v-else>
+                <a v-perm="'exec:run'" @click="openRun(row)">重新执行</a>
+                <a @click="openRecords(row)">执行记录</a>
+              </template>
+            </div>
           </td>
         </tr>
         <tr v-if="!loading && !rows.length">
@@ -100,8 +129,9 @@
             暂无已发布的任务
           </td>
         </tr>
-      </tbody>
-    </table>
+        </tbody>
+      </table>
+    </div>
 
     <div class="pager">
       <span class="pg-t">共 {{ total }} 条</span>
@@ -225,6 +255,14 @@ function formatDateTime(value?: string | null) {
   return String(value).replace('T', ' ').slice(0, 16)
 }
 
+function datePart(value?: string | null) {
+  return formatDateTime(value).split(' ')[0]
+}
+
+function timePart(value?: string | null) {
+  return formatDateTime(value).split(' ')[1] || ''
+}
+
 function formatDuration(seconds?: number | null) {
   if (seconds == null || seconds < 0) {
     return ''
@@ -345,6 +383,85 @@ onMounted(async () => {
 </script>
 
 <style scoped>
+.exec-table-scroll {
+  width: 100%;
+  max-width: 100%;
+  padding-bottom: 4px;
+}
+
+#exec-tb {
+  table-layout: fixed;
+  width: 100%;
+  min-width: 1096px;
+}
+
+/* 17 列高密度表：收紧非数值列间距，时间分两行，优先保证操作完整可见 */
+#exec-tb th,
+#exec-tb td {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+
+#exec-tb th.sub {
+  white-space: normal;
+  line-height: 1.3;
+}
+
+#exec-tb th.col-time,
+#exec-tb td.time-cell {
+  white-space: normal;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.time-date,
+.time-clock {
+  display: block;
+  white-space: nowrap;
+}
+
+#exec-tb .exec-prog .progress {
+  width: 58px;
+}
+
+/* 操作列固定在滚动区右侧；操作项纵向排列，避免被挤成单字竖排 */
+#exec-tb .col-actions {
+  position: sticky;
+  right: 0;
+  z-index: 2;
+  width: 76px;
+  min-width: 76px;
+  padding-left: 8px;
+  padding-right: 10px;
+  text-align: center;
+  vertical-align: middle;
+  background: #fff;
+  box-shadow: inset 1px 0 0 #e6ebf2, -10px 0 14px -12px rgba(23, 63, 95, 0.35);
+}
+
+#exec-tb th.col-actions {
+  z-index: 3;
+  white-space: nowrap;
+  background: #f7f9fc;
+}
+
+#exec-tb tbody tr:hover td.col-actions {
+  background: #fafcfe;
+}
+
+.row-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+}
+
+.row-actions a {
+  white-space: nowrap;
+  line-height: 1.3;
+}
+
 .exec-prog {
   display: flex;
   align-items: center;

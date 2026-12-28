@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   fetchDicts: vi.fn(),
   fetchDeptOverview: vi.fn(),
   fetchDeptSeal: vi.fn(),
+  fetchDeptSealLogs: vi.fn(),
   uploadDeptSeal: vi.fn(),
   deleteDeptSeal: vi.fn(),
   changeUserStatus: vi.fn(),
@@ -22,11 +23,6 @@ const mocks = vi.hoisted(() => ({
   deleteDept: vi.fn()
 }))
 
-const allocMocks = vi.hoisted(() => ({
-  fetchReviewerRegions: vi.fn(),
-  saveReviewerRegions: vi.fn()
-}))
-
 const feedback = vi.hoisted(() => ({
   success: vi.fn(),
   warning: vi.fn(),
@@ -37,11 +33,6 @@ const feedback = vi.hoisted(() => ({
 }))
 
 vi.mock('@/api/system', () => mocks)
-
-vi.mock('@/api/alloc', () => ({
-  fetchReviewerRegions: allocMocks.fetchReviewerRegions,
-  saveReviewerRegions: allocMocks.saveReviewerRegions
-}))
 
 vi.mock('element-plus', async (importOriginal) => {
   const actual = await importOriginal<typeof import('element-plus')>()
@@ -86,6 +77,7 @@ const users = [
     deptName: '业务一处',
     phone: '13800000002',
     roleNames: '业务经办',
+    dataScope: 'DEPT_AND_CHILD',
     status: 0,
     protectedFlag: 0,
     lastLoginTime: '2026-12-10 18:20:00'
@@ -98,6 +90,7 @@ const users = [
     deptName: '评审中心',
     phone: '13800000003',
     roleNames: '',
+    dataScope: null,
     status: 9,
     protectedFlag: 0,
     lastLoginTime: null
@@ -133,10 +126,19 @@ beforeEach(() => {
       { code: '2', name: '冻结', remark: 'red' },
       { code: '9', name: '待授权', remark: 'amber' }
     ],
-    data_scope: [{ code: 'ALL', name: '全部数据', remark: 'blue' }]
+    data_scope: [
+      { code: 'ALL', name: '全部数据', remark: 'blue' },
+      { code: 'DEPT_AND_CHILD', name: '本部门及下级', remark: 'green' }
+    ],
+    dept_seal_action: [
+      { code: 'UPLOAD', name: '上传' },
+      { code: 'REPLACE', name: '更换' },
+      { code: 'REMOVE', name: '移除' }
+    ]
   })
   mocks.fetchDeptSeal.mockResolvedValue(new Blob(['seal'], { type: 'image/png' }))
-  mocks.uploadDeptSeal.mockResolvedValue({})
+  mocks.fetchDeptSealLogs.mockResolvedValue([])
+  mocks.uploadDeptSeal.mockResolvedValue('dept-seal/202612/seal.png')
   mocks.deleteDeptSeal.mockResolvedValue({})
   mocks.changeUserStatus.mockResolvedValue({})
   mocks.changeDeptStatus.mockResolvedValue({})
@@ -149,8 +151,6 @@ beforeEach(() => {
   mocks.createDept.mockResolvedValue({})
   mocks.updateDept.mockResolvedValue({})
   mocks.deleteDept.mockResolvedValue({})
-  allocMocks.fetchReviewerRegions.mockResolvedValue([])
-  allocMocks.saveReviewerRegions.mockResolvedValue(undefined)
   feedback.confirm.mockResolvedValue('confirm')
   feedback.prompt.mockResolvedValue({ value: '本人申请' })
 })
@@ -159,8 +159,7 @@ function mountPage(): VueWrapper {
   return mount(UserPage, {
     global: {
       plugins: [ElementPlus],
-      directives: { perm: () => undefined },
-      stubs: { RegionMultiSelect: { template: '<div class="region-multi-stub" />' } }
+      directives: { perm: () => undefined }
     },
     attachTo: document.body
   })
@@ -184,7 +183,7 @@ describe('用户管理页', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(mocks.fetchDicts).toHaveBeenCalledWith(['user_status', 'data_scope'])
+    expect(mocks.fetchDicts).toHaveBeenCalledWith(['user_status', 'data_scope', 'dept_seal_action'])
     expect(mocks.fetchDeptOverview).toHaveBeenCalledTimes(1)
     expect(mocks.fetchUsers).toHaveBeenCalledTimes(1)
     expect(mocks.fetchUsers).toHaveBeenCalledWith({
@@ -255,27 +254,27 @@ describe('用户管理页', () => {
     expect(usernameInput.attributes('disabled')).toBeDefined()
   })
 
-  it('编辑非保护账号时加载并保存审核区划授权', async () => {
+  it('账号弹窗以禁用下拉展示角色数据范围，且不展示审核区划', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    allocMocks.fetchReviewerRegions.mockResolvedValueOnce([
-      { regionCode: '340100', reviewerTier: 'CITY', regionName: '合肥市' }
-    ])
     await buttonIn(rowOf(wrapper, 'liqiang'), '编辑')!.trigger('click')
     await flushPromises()
 
-    expect(allocMocks.fetchReviewerRegions).toHaveBeenCalledWith(2)
-    const saveButton = wrapper
-      .findAll('.modal-foot button')
-      .find((button) => button.text().includes('保存'))!
-    await saveButton.trigger('click')
+    const scopeSelect = wrapper.find('.modal select[disabled]')
+    expect((scopeSelect.element as HTMLSelectElement).value).toBe('DEPT_AND_CHILD')
+    expect(scopeSelect.text()).toContain('本部门及下级')
+    expect(wrapper.find('.modal').text()).not.toContain('审核区划')
+    expect(wrapper.findComponent({ name: 'RegionMultiSelect' }).exists()).toBe(false)
+
+    await findButton(wrapper, '保存')!.trigger('click')
     await flushPromises()
 
-    expect(mocks.updateUser).toHaveBeenCalled()
-    expect(allocMocks.saveReviewerRegions).toHaveBeenCalledWith(2, [
-      { regionCode: '340100', reviewerTier: 'CITY' }
-    ])
+    expect(mocks.updateUser).toHaveBeenCalledWith(2, {
+      realName: '李强',
+      deptId: 3,
+      phone: '13800000002'
+    })
   })
 
   it('删除按钮仅对待授权账号开放', async () => {
@@ -724,52 +723,112 @@ describe('用户管理页', () => {
     expect(mocks.fetchDeptOverview).toHaveBeenCalledTimes(2)
   })
 
-  it('部门印章未上传时可选择图片上传', async () => {
+  it('部门印章在编辑弹窗中选择图片，保存部门后上传', async () => {
+    mocks.fetchDeptOverview.mockResolvedValue([
+      { id: 1, parentId: 0, name: '省财政厅', deptType: 'ORG', status: 1 },
+      { ...deptNode, parentId: 1 }
+    ])
     const wrapper = mountPage()
+    await flushPromises()
+    await buttonIn(wrapper.findAll('tbody tr')[0], '维护用户')!.trigger('click')
     await flushPromises()
 
     const sealItem = wrapper.findAll('.oi-i').find((item) => item.text().includes('印章'))!
-    await sealItem.find('button').trigger('click')
+    expect(sealItem.text()).toContain('未上传')
+    expect(sealItem.find('.seal-text-link').exists()).toBe(false)
+
+    await wrapper.find('.org-info .oi-r button').trigger('click')
     await flushPromises()
 
-    expect(wrapper.find('.modal-head').text()).toContain('部门印章 · 评审中心')
-    expect(wrapper.find('.seal-empty').exists()).toBe(true)
-
-    const fileInput = wrapper.find('.seal-input')
+    expect(wrapper.find('.dept-seal-section .seal-empty').exists()).toBe(true)
+    const fileInput = wrapper.find('.dept-seal-section input[type="file"]')
     const file = new File(['seal'], 'seal.png', { type: 'image/png' })
     Object.defineProperty(fileInput.element, 'files', { value: [file] })
     await fileInput.trigger('change')
     await flushPromises()
 
-    const uploadButton = findButton(wrapper, '上传印章')!
-    expect(uploadButton.attributes('disabled')).toBeUndefined()
-    await uploadButton.trigger('click')
+    expect(wrapper.find('.seal-st').text()).toContain('待保存')
+    await findButton(wrapper, '保存')!.trigger('click')
     await flushPromises()
 
+    expect(mocks.updateDept).toHaveBeenCalledWith(3, expect.objectContaining({ name: '评审中心' }))
     expect(mocks.uploadDeptSeal).toHaveBeenCalledWith(3, file)
   })
 
-  it('已上传印章可预览并删除', async () => {
+  it('已上传印章可在查看弹窗预览、查看变更记录并进入维护移除', async () => {
     mocks.fetchDeptOverview.mockResolvedValue([
-      { ...deptNode, sealUrl: 'dept-seal/2026/seal.png' }
+      { id: 1, parentId: 0, name: '省财政厅', deptType: 'ORG', status: 1 },
+      { ...deptNode, parentId: 1, sealUrl: 'dept-seal/2026/seal.png' }
+    ])
+    mocks.fetchDeptSealLogs.mockResolvedValue([
+      {
+        id: 1,
+        action: 'UPLOAD',
+        operatorName: '张伟',
+        createTime: '2026-12-22T10:08:00'
+      }
+    ])
+    const wrapper = mountPage()
+    await flushPromises()
+    await buttonIn(wrapper.findAll('tbody tr')[0], '维护用户')!.trigger('click')
+    await flushPromises()
+
+    const sealItem = wrapper.findAll('.oi-i').find((item) => item.text().includes('印章'))!
+    await sealItem.find('.seal-text-link').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.seal-view-modal .modal-head').text()).toContain('单位印章 · 评审中心')
+    expect(mocks.fetchDeptSeal).toHaveBeenCalledWith(3)
+    expect(mocks.fetchDeptSealLogs).toHaveBeenCalledWith(3)
+    const preview = wrapper.find('.seal-view-main img')
+    expect(preview.exists()).toBe(true)
+    expect(preview.attributes('src')).toBe('blob:seal')
+    expect(wrapper.find('.seal-log-row').text()).toContain('12-22 10:08 · 张伟 · 上传')
+
+    await findButton(wrapper, '维护印章')!.trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.dept-seal-section').exists()).toBe(true)
+    await findButton(wrapper, '移除')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.seal-st').text()).toContain('待移除')
+
+    await findButton(wrapper, '保存')!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.deleteDeptSeal).toHaveBeenCalledWith(3)
+  })
+
+  it('机关部门表展示印章缩略图和查看入口', async () => {
+    mocks.fetchDeptOverview.mockResolvedValue([
+      {
+        id: 1,
+        parentId: 0,
+        name: '省财政厅',
+        deptType: 'ORG',
+        status: 1,
+        userCount: 0,
+        totalUserCount: 1
+      },
+      {
+        ...deptNode,
+        parentId: 1,
+        sealUrl: 'dept-seal/2026/seal.png'
+      }
     ])
     const wrapper = mountPage()
     await flushPromises()
 
-    const sealItem = wrapper.findAll('.oi-i').find((item) => item.text().includes('印章'))!
-    await sealItem.find('button').trigger('click')
+    const thumb = wrapper.find('.seal-thbox .seal-thumb img')
+    expect(thumb.exists()).toBe(true)
+    expect(thumb.attributes('src')).toBe('blob:seal')
+    expect(wrapper.find('.seal-thbox').text()).toContain('查看')
+
+    await wrapper.find('.seal-thbox .seal-text-link').trigger('click')
     await flushPromises()
 
-    expect(mocks.fetchDeptSeal).toHaveBeenCalledWith(3)
-    const preview = wrapper.find('.seal-box img')
-    expect(preview.exists()).toBe(true)
-    expect(preview.attributes('src')).toBe('blob:seal')
-
-    await findButton(wrapper, '删除印章')!.trigger('click')
-    await flushPromises()
-
-    expect(feedback.confirm).toHaveBeenCalled()
-    expect(mocks.deleteDeptSeal).toHaveBeenCalledWith(3)
+    expect(wrapper.find('.seal-view-modal').exists()).toBe(true)
+    expect(wrapper.find('.seal-meta').text()).toContain('340100-01')
   })
 
   it('账号总数超出每页条数时展示分页并可翻页', async () => {

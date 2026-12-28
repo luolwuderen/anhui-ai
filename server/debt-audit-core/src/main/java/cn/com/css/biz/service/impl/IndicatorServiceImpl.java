@@ -17,25 +17,39 @@ import cn.com.css.biz.mapper.BizIndicatorSynonymMapper;
 import cn.com.css.biz.mapper.BizIndicatorSynonymWordMapper;
 import cn.com.css.biz.service.IndicatorExtractService;
 import cn.com.css.biz.service.IndicatorService;
+import cn.com.css.biz.service.IndicatorTrialFileParser;
 import cn.com.css.common.exception.BizException;
+import cn.com.css.system.entity.SysDictItem;
+import cn.com.css.system.mapper.SysDictItemMapper;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import lombok.RequiredArgsConstructor;
+import org.apache.poi.ss.usermodel.CellStyle;
 import org.apache.poi.ss.usermodel.DataFormatter;
+import org.apache.poi.ss.usermodel.DataValidation;
+import org.apache.poi.ss.usermodel.DataValidationConstraint;
+import org.apache.poi.ss.usermodel.DataValidationHelper;
+import org.apache.poi.ss.usermodel.Font;
+import org.apache.poi.ss.usermodel.IndexedColors;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.ss.usermodel.WorkbookFactory;
+import org.apache.poi.ss.util.CellRangeAddressList;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -48,11 +62,16 @@ import java.util.Set;
 public class IndicatorServiceImpl implements IndicatorService {
 
     private static final String[] IMPORT_HEADERS = { "一级分类", "指标名称", "片段提取方式", "提取方式", "说明" };
+    private static final String DICT_EXTRACT_MODE = "indicator_extract_mode";
+    private static final String DICT_FRAGMENT_MODE = "indicator_fragment_mode";
+    private static final int TEMPLATE_DATA_ROWS = 1000;
 
     private final BizIndicatorMapper indicatorMapper;
     private final BizIndicatorSynonymMapper synonymMapper;
     private final BizIndicatorSynonymWordMapper synonymWordMapper;
     private final IndicatorExtractService extractService;
+    private final IndicatorTrialFileParser trialFileParser;
+    private final SysDictItemMapper dictItemMapper;
 
     @Override
     public IndicatorTreeVO tree(String category, String keyword) {
@@ -209,13 +228,7 @@ public class IndicatorServiceImpl implements IndicatorService {
         String name = request.getName().trim();
         ensureNameUnique(indicator.getParentId(), name, id);
         if (hasText(request.getCode()) && !request.getCode().trim().equals(indicator.getCode())) {
-            Long exists = indicatorMapper.selectCount(new LambdaQueryWrapper<BizIndicator>()
-                    .eq(BizIndicator::getCode, request.getCode().trim())
-                    .ne(BizIndicator::getId, id));
-            if (exists != null && exists > 0) {
-                throw new BizException("指标编码已存在：" + request.getCode().trim());
-            }
-            indicator.setCode(request.getCode().trim());
+            throw new BizException("指标编码由系统生成，创建后不可修改");
         }
         indicator.setName(name);
         if (indicator.getLevel() != null && indicator.getLevel() == 1) {
@@ -298,8 +311,8 @@ public class IndicatorServiceImpl implements IndicatorService {
         indicator.setPromptExtract(fixDoc(indicator.getPromptExtract(), oldDoc, target.getDocName()));
         if (BizIndicator.CATEGORY_UNIT.equals(target.getCategory())) {
             indicator.setExtractMode(BizIndicator.MODE_SQL);
-            indicator.setFieldName(defaultFieldName(indicator.getShortCode()));
-            indicator.setSqlText(defaultSql(indicator.getShortCode()));
+            indicator.setFieldName(defaultFieldName(indicator));
+            indicator.setSqlText(defaultSql(indicator));
         } else if (!hasText(indicator.getExtractMode())) {
             indicator.setExtractMode(BizIndicator.MODE_LLM);
         }
@@ -348,6 +361,78 @@ public class IndicatorServiceImpl implements IndicatorService {
     }
 
     @Override
+    public byte[] importTemplate() {
+        List<BizIndicator> categories = listCategories();
+        List<SysDictItem> fragmentModes = dictItems(DICT_FRAGMENT_MODE);
+        List<SysDictItem> extractModes = dictItems(DICT_EXTRACT_MODE);
+        try (Workbook workbook = new XSSFWorkbook();
+             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            Sheet sheet = workbook.createSheet("指标导入");
+            Row header = sheet.createRow(0);
+            CellStyle headerStyle = workbook.createCellStyle();
+            Font font = workbook.createFont();
+            font.setBold(true);
+            headerStyle.setFont(font);
+            headerStyle.setFillForegroundColor(IndexedColors.GREY_25_PERCENT.getIndex());
+            headerStyle.setFillPattern(org.apache.poi.ss.usermodel.FillPatternType.SOLID_FOREGROUND);
+            for (int i = 0; i < IMPORT_HEADERS.length; i++) {
+                var cell = header.createCell(i);
+                cell.setCellValue(IMPORT_HEADERS[i]);
+                cell.setCellStyle(headerStyle);
+                sheet.setColumnWidth(i, (i == 1 || i == 4 ? 34 : 20) * 256);
+            }
+
+            Sheet options = workbook.createSheet("选项");
+            writeOptionColumn(options, 0, categories.stream().map(BizIndicator::getName).toList());
+            writeOptionColumn(options, 1, fragmentModes.stream().map(SysDictItem::getName).toList());
+            writeOptionColumn(options, 2, extractModes.stream().map(SysDictItem::getName).toList());
+            workbook.setSheetHidden(workbook.getSheetIndex(options), true);
+
+            String categoryRange = "'选项'!$A$2:$A$" + Math.max(categories.size() + 1, 2);
+            String fragmentRange = "'选项'!$B$2:$B$" + Math.max(fragmentModes.size() + 1, 2);
+            String extractRange = "'选项'!$C$2:$C$" + Math.max(extractModes.size() + 1, 2);
+            createNamedRange(workbook, "indicatorCategoryOptions", categoryRange);
+            createNamedRange(workbook, "indicatorFragmentOptions", fragmentRange);
+            createNamedRange(workbook, "indicatorExtractOptions", extractRange);
+
+            DataValidationHelper validationHelper = sheet.getDataValidationHelper();
+            addDropdown(sheet, validationHelper, 0, "indicatorCategoryOptions");
+            addDropdown(sheet, validationHelper, 2, "indicatorFragmentOptions");
+            addDropdown(sheet, validationHelper, 3, "indicatorExtractOptions");
+
+            Sheet example = workbook.createSheet("填写示例");
+            Row exampleHeader = example.createRow(0);
+            for (int i = 0; i < IMPORT_HEADERS.length; i++) {
+                var cell = exampleHeader.createCell(i);
+                cell.setCellValue(IMPORT_HEADERS[i]);
+                cell.setCellStyle(headerStyle);
+                example.setColumnWidth(i, (i == 1 || i == 4 ? 34 : 20) * 256);
+            }
+            String implCategory = categories.stream()
+                    .filter(item -> BizIndicator.CATEGORY_IMPL.equals(item.getCategory()))
+                    .map(BizIndicator::getName).findFirst()
+                    .orElse(categories.isEmpty() ? "实施方案指标" : categories.get(0).getName());
+            String unitCategory = categories.stream()
+                    .filter(item -> BizIndicator.CATEGORY_UNIT.equals(item.getCategory()))
+                    .map(BizIndicator::getName).findFirst()
+                    .orElse(implCategory);
+            String fragmentName = fragmentModes.stream().map(SysDictItem::getName)
+                    .findFirst().orElse("知识库检索");
+            String llmName = extractModes.stream().filter(item -> BizIndicator.MODE_LLM.equals(item.getCode()))
+                    .map(SysDictItem::getName).findFirst().orElse("大模型提取");
+            String sqlName = extractModes.stream().filter(item -> BizIndicator.MODE_SQL.equals(item.getCode()))
+                    .map(SysDictItem::getName).findFirst().orElse("SQL提取");
+            writeExampleRow(example, 1, implCategory, "项目名称", fragmentName, llmName, "指标名称不可与库内重复");
+            writeExampleRow(example, 2, unitCategory, "项目总投资", "", sqlName, "SQL 指标可在导入后补全字段名和取数语句");
+
+            workbook.write(out);
+            return out.toByteArray();
+        } catch (IOException e) {
+            throw new BizException("生成指标导入模板失败：" + e.getMessage());
+        }
+    }
+
+    @Override
     public IndicatorImportPreviewVO importPreview(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BizException("请选择要导入的指标文件");
@@ -358,7 +443,7 @@ public class IndicatorServiceImpl implements IndicatorService {
             if (fileName.endsWith(".xlsx") || fileName.endsWith(".xls")) {
                 try (Workbook workbook = WorkbookFactory.create(file.getInputStream())) {
                     Sheet sheet = workbook.getSheetAt(0);
-                    if (sheet == null || sheet.getLastRowNum() < 1) {
+                    if (sheet == null) {
                         throw new BizException("指标导入文件为空，请检查模板内容");
                     }
                     DataFormatter formatter = new DataFormatter();
@@ -395,41 +480,70 @@ public class IndicatorServiceImpl implements IndicatorService {
             throw new BizException("未解析到有效数据行");
         }
 
-        List<BizIndicator> categories = indicatorMapper.selectList(new LambdaQueryWrapper<BizIndicator>()
-                .eq(BizIndicator::getLevel, 1)
-                .orderByAsc(BizIndicator::getSortNo));
+        List<BizIndicator> categories = listCategories();
+        List<SysDictItem> fragmentModes = dictItems(DICT_FRAGMENT_MODE);
+        List<SysDictItem> extractModes = dictItems(DICT_EXTRACT_MODE);
         Set<String> fileNames = new HashSet<>();
-        Map<Long, Integer> reservedSeq = new HashMap<>();
+        Map<Long, Integer> reservedNextSeq = new HashMap<>();
         IndicatorImportPreviewVO preview = new IndicatorImportPreviewVO();
         for (int i = 0; i < records.size(); i++) {
             Map<String, String> record = records.get(i);
-            String categoryName = record.getOrDefault("一级分类", "");
-            String name = record.getOrDefault("指标名称", "");
+            String categoryName = record.getOrDefault("一级分类", "").trim();
+            String name = record.getOrDefault("指标名称", "").trim();
+            String fragmentRaw = record.getOrDefault("片段提取方式", "").trim();
+            String extractRaw = record.getOrDefault("提取方式", "").trim();
+            String remark = record.getOrDefault("说明", "").trim();
             IndicatorImportRow row = new IndicatorImportRow();
             row.setRowNo(i + 1);
             row.setCategory(categoryName);
             row.setName(name);
+            row.setRemark(remark);
             BizIndicator parent = categories.stream()
                     .filter(item -> item.getName().equals(categoryName) || item.getCode().equals(categoryName))
                     .findFirst().orElse(null);
+
+            List<String> reasons = new ArrayList<>();
             if (name.isBlank()) {
-                row.setStatus("SKIP");
-                row.setReason("指标名称为空");
-            } else if (parent == null) {
-                row.setStatus("SKIP");
-                row.setReason("分类不存在");
-            } else if (!fileNames.add(parent.getId() + "|" + name)) {
-                row.setStatus("SKIP");
-                row.setReason("文件内重名");
-            } else if (existingName(parent.getId(), name) > 0) {
-                row.setStatus("SKIP");
-                row.setReason("与现有指标重名");
-            } else {
-                int seq = reservedSeq.merge(parent.getId(), 1, Integer::sum);
-                String shortCode = simulateShortCode(parent, seq);
+                reasons.add("指标名称为空");
+            }
+            if (categoryName.isBlank() || parent == null) {
+                reasons.add("分类不存在");
+            }
+            String fragmentMode = null;
+            if (hasText(fragmentRaw)) {
+                fragmentMode = resolveDictCode(fragmentModes, fragmentRaw);
+                if (fragmentMode == null) {
+                    reasons.add("片段提取方式无效：" + fragmentRaw);
+                }
+            }
+            String extractMode = null;
+            if (hasText(extractRaw)) {
+                extractMode = resolveDictCode(extractModes, extractRaw);
+                if (extractMode == null) {
+                    reasons.add("提取方式无效：" + extractRaw);
+                }
+            }
+            row.setFragmentMode(fragmentMode);
+            row.setExtractMode(extractMode);
+
+            if (parent != null && hasText(name)) {
+                if (!fileNames.add(parent.getId() + "|" + name)) {
+                    reasons.add("文件内重名");
+                } else if (existingName(parent.getId(), name) > 0) {
+                    reasons.add("与现有指标重名");
+                }
+            }
+
+            if (reasons.isEmpty() && parent != null) {
+                int nextSeq = reservedNextSeq.computeIfAbsent(parent.getId(), key -> nextSequence(parent));
+                String shortCode = formatSequence(nextSeq);
+                reservedNextSeq.put(parent.getId(), nextSeq + 1);
                 row.setPreCode(parent.getCode() + "-" + shortCode);
                 row.setStatus("OK");
                 row.setReason("可导入（草稿）");
+            } else {
+                row.setStatus("SKIP");
+                row.setReason(String.join("；", reasons));
             }
             if ("OK".equals(row.getStatus())) {
                 preview.setOkCount(preview.getOkCount() + 1);
@@ -465,6 +579,9 @@ public class IndicatorServiceImpl implements IndicatorService {
             request.setLevel(2);
             request.setParentId(parent.getId());
             request.setName(row.getName());
+            request.setExtractMode(row.getExtractMode());
+            request.setFragmentMode(row.getFragmentMode());
+            request.setRemark(row.getRemark());
             request.setStatus(BizIndicator.STATUS_DRAFT);
             create(request, operator);
             added++;
@@ -494,27 +611,64 @@ public class IndicatorServiceImpl implements IndicatorService {
             result.setMessage("已执行 SQL 取数（项目编码 " + nvl(request == null ? null : request.getProjectCode(), "3401002026001") + "）");
         } else {
             IndicatorExtractService.Result extracted = extractService.extractOne(indicator, sample, null);
-            result.setMode("LLM");
-            result.setSourceDoc(extracted.getSourceDoc());
-            result.setSourcePage(extracted.getSourcePage());
-            result.setSourceFragment(extracted.getSourceFragment());
-            result.setValue(extracted.getValue());
-            result.setUnit(extracted.getUnit());
-            result.setConfidence(extracted.getConfidence());
+            applyExtractResult(result, extracted);
             result.setMessage(extracted.getMessage() + "（试提取不写入正式指标值）");
         }
+        return finishTestResult(result, started);
+    }
+
+    @Override
+    public IndicatorTestResultVO testUpload(Long id, MultipartFile file) {
+        BizIndicator indicator = get(id);
+        if (!hasText(indicator.getExtractMode())) {
+            throw new BizException("请先选择提取方式");
+        }
+        if (BizIndicator.MODE_SQL.equals(indicator.getExtractMode())) {
+            throw new BizException("SQL 提取方式直接执行取数，无需上传材料");
+        }
+
+        long started = System.currentTimeMillis();
+        IndicatorTrialFileParser.ParsedMaterial material = trialFileParser.parse(file);
+        IndicatorExtractService.Result extracted =
+                extractService.extractTrialOne(indicator, material.text(), null);
+
+        IndicatorTestResultVO result = new IndicatorTestResultVO();
+        applyExtractResult(result, extracted);
+        result.setSourceDoc(material.fileName());
+        String scopeNote = "本地上传材料已解析 " + material.text().length() + " 字"
+                + (material.truncated()
+                ? "（原文 " + material.fullLength() + " 字，仅送入前 "
+                    + IndicatorTrialFileParser.MAX_TEXT_CHARS + " 字）"
+                : "");
+        result.setMessage(extracted.getMessage() + "（" + scopeNote + "；试提取不写入正式指标值）");
+        return finishTestResult(result, started);
+    }
+
+    private void applyExtractResult(IndicatorTestResultVO result, IndicatorExtractService.Result extracted) {
+        result.setMode("LLM");
+        result.setSourceDoc(extracted.getSourceDoc());
+        result.setSourcePage(extracted.getSourcePage());
+        result.setSourceFragment(extracted.getSourceFragment());
+        result.setValue(extracted.getValue());
+        result.setUnit(extracted.getUnit());
+        result.setConfidence(extracted.getConfidence());
+    }
+
+    private IndicatorTestResultVO finishTestResult(IndicatorTestResultVO result, long started) {
         result.setElapsedMs(System.currentTimeMillis() - started);
-        result.setConfidence(result.getConfidence().setScale(4, RoundingMode.HALF_UP));
+        if (result.getConfidence() != null) {
+            result.setConfidence(result.getConfidence().setScale(4, RoundingMode.HALF_UP));
+        }
         return result;
     }
 
     private void applyModeDefaults(BizIndicator indicator, IndicatorSaveRequest request) {
         if (BizIndicator.MODE_SQL.equals(indicator.getExtractMode())) {
             if (!hasText(indicator.getFieldName())) {
-                indicator.setFieldName(defaultFieldName(indicator.getShortCode()));
+                indicator.setFieldName(defaultFieldName(indicator));
             }
             if (!hasText(indicator.getSqlText())) {
-                indicator.setSqlText(defaultSql(indicator.getShortCode()));
+                indicator.setSqlText(defaultSql(indicator));
             }
             return;
         }
@@ -572,32 +726,106 @@ public class IndicatorServiceImpl implements IndicatorService {
                 .eq(BizIndicator::getName, name));
     }
 
+    private List<BizIndicator> listCategories() {
+        return indicatorMapper.selectList(new LambdaQueryWrapper<BizIndicator>()
+                .eq(BizIndicator::getLevel, 1)
+                .orderByAsc(BizIndicator::getSortNo)
+                .orderByAsc(BizIndicator::getId));
+    }
+
+    private List<SysDictItem> dictItems(String typeCode) {
+        return dictItemMapper.selectListWithTenantFallback(new LambdaQueryWrapper<SysDictItem>()
+                .eq(SysDictItem::getTypeCode, typeCode)
+                .eq(SysDictItem::getStatus, 1)
+                .orderByAsc(SysDictItem::getSort));
+    }
+
+    private String resolveDictCode(List<SysDictItem> items, String raw) {
+        if (!hasText(raw)) {
+            return null;
+        }
+        String value = raw.trim();
+        for (SysDictItem item : items) {
+            if (value.equalsIgnoreCase(item.getCode()) || value.equals(item.getName())) {
+                return item.getCode();
+            }
+        }
+        return null;
+    }
+
+    private void writeOptionColumn(Sheet sheet, int column, List<String> values) {
+        Row header = sheet.getRow(0);
+        if (header == null) {
+            header = sheet.createRow(0);
+        }
+        header.createCell(column).setCellValue(IMPORT_HEADERS[column == 1 ? 2 : column == 2 ? 3 : 0]);
+        for (int i = 0; i < values.size(); i++) {
+            Row row = sheet.getRow(i + 1);
+            if (row == null) {
+                row = sheet.createRow(i + 1);
+            }
+            row.createCell(column).setCellValue(values.get(i));
+        }
+        sheet.setColumnWidth(column, 24 * 256);
+    }
+
+    private void createNamedRange(Workbook workbook, String name, String reference) {
+        var definedName = workbook.createName();
+        definedName.setNameName(name);
+        definedName.setRefersToFormula(reference);
+    }
+
+    private void addDropdown(Sheet sheet, DataValidationHelper helper, int column, String formula) {
+        DataValidationConstraint constraint = helper.createFormulaListConstraint(formula);
+        DataValidation validation = helper.createValidation(constraint,
+                new CellRangeAddressList(1, TEMPLATE_DATA_ROWS, column, column));
+        validation.setShowErrorBox(true);
+        validation.createErrorBox("取值无效", "请从下拉列表中选择有效值");
+        sheet.addValidationData(validation);
+    }
+
+    private void writeExampleRow(Sheet sheet, int rowIndex, String category, String name,
+                                 String fragmentMode, String extractMode, String remark) {
+        Row row = sheet.createRow(rowIndex);
+        row.createCell(0).setCellValue(category);
+        row.createCell(1).setCellValue(name);
+        row.createCell(2).setCellValue(fragmentMode);
+        row.createCell(3).setCellValue(extractMode);
+        row.createCell(4).setCellValue(remark);
+    }
+
     private String nextShortCode(BizIndicator parent) {
         List<BizIndicator> siblings = indicatorMapper.selectList(new LambdaQueryWrapper<BizIndicator>()
                 .eq(BizIndicator::getParentId, parent.getId()));
-        int max = siblings.stream()
-                .map(BizIndicator::getShortCode)
-                .filter(this::hasText)
-                .mapToInt(code -> {
-                    String digits = code.replaceAll("\\D", "");
-                    return digits.isEmpty() ? 0 : Integer.parseInt(digits);
-                })
-                .max().orElse(0);
-        return letterOf(parent.getCategory()) + String.format("%02d", max + 1);
+        return formatSequence(nextSequence(siblings));
     }
 
-    private String simulateShortCode(BizIndicator parent, int offset) {
+    private int nextSequence(BizIndicator parent) {
         List<BizIndicator> siblings = indicatorMapper.selectList(new LambdaQueryWrapper<BizIndicator>()
                 .eq(BizIndicator::getParentId, parent.getId()));
-        int max = siblings.stream()
+        return nextSequence(siblings);
+    }
+
+    private int nextSequence(List<BizIndicator> siblings) {
+        // 流水号统一从 001 开始；历史数据中的 000 只可能来自旧版编号规则。
+        return Math.max(maxSequence(siblings), 0) + 1;
+    }
+
+    private int maxSequence(List<BizIndicator> siblings) {
+        return siblings.stream()
                 .map(BizIndicator::getShortCode)
                 .filter(this::hasText)
-                .mapToInt(code -> {
-                    String digits = code.replaceAll("\\D", "");
-                    return digits.isEmpty() ? 0 : Integer.parseInt(digits);
-                })
-                .max().orElse(0);
-        return letterOf(parent.getCategory()) + String.format("%02d", max + offset);
+                .mapToInt(this::sequenceOf)
+                .max().orElse(-1);
+    }
+
+    private int sequenceOf(String shortCode) {
+        String digits = shortCode.replaceAll("\\D", "");
+        return digits.isEmpty() ? -1 : Integer.parseInt(digits);
+    }
+
+    private String formatSequence(int sequence) {
+        return String.format("%03d", Math.max(sequence, 0));
     }
 
     private int nextSortNo(Long parentId) {
@@ -620,23 +848,18 @@ public class IndicatorServiceImpl implements IndicatorService {
         return "CUS" + String.format("%02d", max + 1);
     }
 
-    private String letterOf(String category) {
-        return switch (nvl(category, "")) {
-            case BizIndicator.CATEGORY_IMPL -> "A";
-            case BizIndicator.CATEGORY_FIN -> "B";
-            case BizIndicator.CATEGORY_LAW -> "C";
-            case BizIndicator.CATEGORY_UNIT -> "D";
-            default -> "X";
-        };
+    private String defaultFieldName(BizIndicator indicator) {
+        return "t_project_custom_" + codeToken(indicator);
     }
 
-    private String defaultFieldName(String shortCode) {
-        return "t_project_custom_" + nvl(shortCode, "x").toLowerCase();
-    }
-
-    private String defaultSql(String shortCode) {
-        return "SELECT custom_" + nvl(shortCode, "x").toLowerCase()
+    private String defaultSql(BizIndicator indicator) {
+        return "SELECT " + defaultFieldName(indicator)
                 + " FROM t_project_info WHERE project_code = :code";
+    }
+
+    private String codeToken(BizIndicator indicator) {
+        String code = indicator == null ? "x" : nvl(indicator.getCode(), indicator.getShortCode());
+        return code.toLowerCase().replaceAll("[^a-z0-9]+", "_");
     }
 
     private String segmentPrompt(BizIndicator indicator) {

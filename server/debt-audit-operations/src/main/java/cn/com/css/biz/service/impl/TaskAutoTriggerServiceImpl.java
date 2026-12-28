@@ -8,6 +8,7 @@ import cn.com.css.biz.mapper.BizTaskTriggerMapper;
 import cn.com.css.biz.service.TaskAutoTriggerService;
 import cn.com.css.biz.service.TaskRunService;
 import cn.com.css.biz.event.ProjectDataReadyEvent;
+import cn.com.css.common.exception.BizException;
 import cn.com.css.system.entity.SysParam;
 import cn.com.css.system.mapper.SysParamMapper;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -22,6 +23,7 @@ import org.springframework.stereotype.Service;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 /**
  * {@link TaskAutoTriggerService} 的默认实现。
@@ -42,6 +44,7 @@ public class TaskAutoTriggerServiceImpl implements TaskAutoTriggerService {
     private final SysParamMapper paramMapper;
     private final TaskRunService taskRunService;
     private final ObjectMapper objectMapper;
+    private final TaskProjectAutoCollector projectAutoCollector;
 
     @Override
     public void onDataReady(ProjectDataReadyEvent event) {
@@ -53,12 +56,41 @@ public class TaskAutoTriggerServiceImpl implements TaskAutoTriggerService {
             return;
         }
         for (BizTask task : autoTasks()) {
-            if (!matches(task, event.eventType()) || !coversProject(task, event) || !enoughProjects(task, event)) {
+            if (!matches(task, event.eventType())) {
+                continue;
+            }
+
+            int matchedProjectCount;
+            List<Long> incrementalProjectIds = null;
+            if (ProjectDataReadyEvent.PROJECT_NEW.equals(event.eventType())
+                    && !event.effectiveProjectIds().isEmpty()) {
+                // 按任务范围动态归集新项目；无范围的手工清单任务只匹配已在清单中的项目。
+                TaskProjectAutoCollector.CollectResult collectResult = projectAutoCollector.collectDetailed(
+                        task, event.effectiveProjectIds());
+                if (collectResult.matchedIds().isEmpty()) {
+                    log.debug("任务 {} 的项目范围未覆盖本次入库项目，跳过事件 {}", task.getId(), event.eventKey());
+                    continue;
+                }
+                if (collectResult.addedIds().isEmpty()) {
+                    log.info("任务 {} 的本次事件项目均已在清单中，无新增执行范围，跳过事件 {}",
+                            task.getId(), event.eventKey());
+                    continue;
+                }
+                incrementalProjectIds = collectResult.addedIds();
+                matchedProjectCount = incrementalProjectIds.size();
+            } else {
+                if (!coversProject(task, event)) {
+                    continue;
+                }
+                matchedProjectCount = event.projectId() == null ? 0 : 1;
+            }
+
+            if (!enoughProjects(task, event, matchedProjectCount)) {
                 continue;
             }
             Map<String, Object> config = config(task.getConfigJson());
             int delay = delayMinutes(config);
-            Long triggerId = enqueue(task, event, delay);
+            Long triggerId = enqueue(task, event, delay, incrementalProjectIds);
             if (triggerId != null && delay == 0) {
                 fire(triggerId);
             }
@@ -93,10 +125,35 @@ public class TaskAutoTriggerServiceImpl implements TaskAutoTriggerService {
             finish(triggerId, BizTaskTrigger.STATUS_CANCELLED, null, "任务未绑定执行流程，自动触发不生效");
             return false;
         }
+
+        List<Long> scopeProjectIds;
         try {
-            Long runId = taskRunService.executeScheduled(task.getId());
+            scopeProjectIds = parseProjectIds(trigger.getProjectIds());
+        } catch (RuntimeException e) {
+            finish(triggerId, BizTaskTrigger.STATUS_FAILED, null, "触发项目范围解析失败：" + e.getMessage());
+            return false;
+        }
+
+        if (scopeProjectIds != null) {
+            List<Long> boundProjectIds = taskProjectMapper.selectProjectIds(task.getId());
+            List<Long> activeProjectIds = scopeProjectIds.stream()
+                    .filter(id -> boundProjectIds != null && boundProjectIds.contains(id))
+                    .distinct()
+                    .toList();
+            if (activeProjectIds.isEmpty()) {
+                finish(triggerId, BizTaskTrigger.STATUS_CANCELLED, null, "本次新增项目已移出任务清单，无需执行");
+                return false;
+            }
+            scopeProjectIds = activeProjectIds;
+        }
+
+        try {
+            Long runId = scopeProjectIds == null
+                    ? taskRunService.executeScheduled(task.getId())
+                    : taskRunService.executeProjectsScheduled(task.getId(), scopeProjectIds);
             finish(triggerId, BizTaskTrigger.STATUS_DONE, runId, null);
-            log.info("任务 {} 由事件 {} 自动触发，执行轮次 {}", task.getId(), trigger.getEventKey(), runId);
+            log.info("任务 {} 由事件 {} 自动触发，执行轮次 {}{}", task.getId(), trigger.getEventKey(), runId,
+                    scopeProjectIds == null ? "（全量）" : "（增量 " + scopeProjectIds.size() + " 个项目）");
             return true;
         } catch (RuntimeException e) {
             String message = e.getMessage() == null || e.getMessage().isBlank()
@@ -130,12 +187,14 @@ public class TaskAutoTriggerServiceImpl implements TaskAutoTriggerService {
         return value == null || "true".equalsIgnoreCase(value.trim());
     }
 
-    private Long enqueue(BizTask task, ProjectDataReadyEvent event, int delay) {
+    private Long enqueue(BizTask task, ProjectDataReadyEvent event, int delay,
+                         List<Long> incrementalProjectIds) {
         BizTaskTrigger trigger = new BizTaskTrigger();
         trigger.setTaskId(task.getId());
         trigger.setTriggerEvent(event.eventType());
         trigger.setEventKey(event.eventKey());
-        trigger.setEventBatch(event.eventBatch());
+        trigger.setEventBatch(truncate(event.eventBatch(), 64));
+        trigger.setProjectIds(serializeProjectIds(incrementalProjectIds));
         trigger.setDelayMinutes(delay);
         trigger.setDueTime(LocalDateTime.now().plusMinutes(delay));
         trigger.setStatus(BizTaskTrigger.STATUS_PENDING);
@@ -147,6 +206,34 @@ public class TaskAutoTriggerServiceImpl implements TaskAutoTriggerService {
         } catch (DuplicateKeyException e) {
             log.info("任务 {} 已存在事件 {} 的派发记录，跳过重复触发", task.getId(), event.eventKey());
             return null;
+        }
+    }
+
+    private String serializeProjectIds(List<Long> projectIds) {
+        if (projectIds == null || projectIds.isEmpty()) {
+            return null;
+        }
+        try {
+            return objectMapper.writeValueAsString(projectIds);
+        } catch (Exception e) {
+            throw new BizException("触发项目范围序列化失败：" + e.getMessage());
+        }
+    }
+
+    /** 空字段表示历史/批次/材料事件的全量触发；非空数组表示事件增量范围。 */
+    private List<Long> parseProjectIds(String projectIdsJson) {
+        if (projectIdsJson == null || projectIdsJson.isBlank()) {
+            return null;
+        }
+        try {
+            List<Long> ids = objectMapper.readValue(projectIdsJson, new TypeReference<List<Long>>() {
+            });
+            return ids == null ? List.of() : ids.stream()
+                    .filter(Objects::nonNull)
+                    .distinct()
+                    .toList();
+        } catch (Exception e) {
+            throw new BizException("project_ids 不是合法的项目 ID 数组");
         }
     }
 
@@ -196,7 +283,7 @@ public class TaskAutoTriggerServiceImpl implements TaskAutoTriggerService {
 
     private boolean matches(BizTask task, String eventType) {
         String trigger = text(config(task.getConfigJson()).get("trigger"),
-                BizTaskTrigger.EVENT_BATCH_READY);
+                BizTaskTrigger.EVENT_PROJECT_NEW);
         return trigger.equals(eventType);
     }
 
@@ -213,8 +300,11 @@ public class TaskAutoTriggerServiceImpl implements TaskAutoTriggerService {
         return covered;
     }
 
-    /** 最小项目数约束：任务配置了 min 时，本次就绪项目数不足则不触发。 */
-    private boolean enoughProjects(BizTask task, ProjectDataReadyEvent event) {
+    /**
+     * 最小项目数约束：任务配置了 min 时，本次被任务范围覆盖/归集的项目数不足则不触发。
+     * 批次级事件没有具体项目清单时，回退使用事件携带的成功项目总数。
+     */
+    private boolean enoughProjects(BizTask task, ProjectDataReadyEvent event, int matchedProjectCount) {
         Object min = config(task.getConfigJson()).get("min");
         if (min == null) {
             return true;
@@ -228,9 +318,10 @@ public class TaskAutoTriggerServiceImpl implements TaskAutoTriggerService {
         if (threshold <= 0) {
             return true;
         }
-        if (event.successCount() < threshold) {
-            log.info("任务 {} 配置最小项目数 {}，本次就绪 {} 个，暂不触发",
-                    task.getId(), threshold, event.successCount());
+        int availableCount = matchedProjectCount > 0 ? matchedProjectCount : event.successCount();
+        if (availableCount < threshold) {
+            log.info("任务 {} 配置最小项目数 {}，本次范围匹配 {} 个（事件就绪 {} 个），暂不触发",
+                    task.getId(), threshold, matchedProjectCount, event.successCount());
             return false;
         }
         return true;
@@ -290,9 +381,13 @@ public class TaskAutoTriggerServiceImpl implements TaskAutoTriggerService {
     }
 
     private String truncate(String message) {
-        if (message == null) {
+        return truncate(message, 500);
+    }
+
+    private String truncate(String value, int maxLength) {
+        if (value == null) {
             return null;
         }
-        return message.length() > 500 ? message.substring(0, 500) : message;
+        return value.length() > maxLength ? value.substring(0, maxLength) : value;
     }
 }

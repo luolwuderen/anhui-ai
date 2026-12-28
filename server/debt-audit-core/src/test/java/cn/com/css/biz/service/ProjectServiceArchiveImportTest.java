@@ -5,6 +5,7 @@ import cn.com.css.biz.dto.ProjectDeleteResultVO;
 import cn.com.css.biz.dto.ProjectImportRequest;
 import cn.com.css.biz.dto.ProjectImportResultVO;
 import cn.com.css.biz.dto.ProjectImportRow;
+import cn.com.css.biz.event.ProjectDataReadyEvent;
 import cn.com.css.biz.entity.BizProject;
 import cn.com.css.biz.entity.BizProjectApproval;
 import cn.com.css.biz.entity.BizProjectArchive;
@@ -25,12 +26,15 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.context.ApplicationEventPublisher;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -63,13 +67,16 @@ class ProjectServiceArchiveImportTest {
     private ProjectExcelParser excelParser;
     @Mock
     private RegionService regionService;
+    @Mock
+    private ApplicationEventPublisher eventPublisher;
 
     private ProjectService service;
 
     @BeforeEach
     void setUp() {
         service = new ProjectServiceImpl(projectMapper, candidateMapper, archiveMapper, approvalMapper, incomeMapper,
-                declareMapper, recordMapper, fileMapper, taskProjectMapper, excelParser, regionService);
+                declareMapper, recordMapper, fileMapper, taskProjectMapper, excelParser, regionService,
+                eventPublisher);
     }
 
     @Test
@@ -139,17 +146,48 @@ class ProjectServiceArchiveImportTest {
     @DisplayName("导入项目：跳过重复编码与校验未通过的行")
     void shouldSkipDuplicateAndInvalidRows() {
         ProjectImportRow fresh = row("3401002026009", "片区路网改造工程", true);
+        fresh.setBondTerm("20");
         ProjectImportRow duplicate = row("3401002026001", "已存在项目", true);
         ProjectImportRow invalid = row("3401002026012", "缺金额项目", false);
         invalid.setReason("缺少必填列：申请金额");
         when(projectMapper.selectCount(any(Wrapper.class))).thenReturn(0L, 1L);
         when(candidateMapper.selectOne(any(Wrapper.class))).thenReturn(null);
+        doAnswer(invocation -> {
+            ((BizProject) invocation.getArgument(0)).setId(100L);
+            return 1;
+        }).when(projectMapper).insert(any(BizProject.class));
 
         ProjectImportResultVO result = service.importProjects(request(fresh, duplicate, invalid));
 
         assertThat(result.getImported()).isEqualTo(1);
         assertThat(result.getSkipped()).isEqualTo(2);
-        verify(projectMapper).insert(any(BizProject.class));
+        ArgumentCaptor<BizProject> projectCaptor = ArgumentCaptor.forClass(BizProject.class);
+        verify(projectMapper).insert(projectCaptor.capture());
+        assertThat(projectCaptor.getValue().getMaterialCompleteness()).isNull();
+        assertThat(projectCaptor.getValue().getBondTerm()).isEqualTo("20 年");
+
+        ArgumentCaptor<ProjectDataReadyEvent> eventCaptor =
+                ArgumentCaptor.forClass(ProjectDataReadyEvent.class);
+        verify(eventPublisher).publishEvent(eventCaptor.capture());
+        ProjectDataReadyEvent event = eventCaptor.getValue();
+        assertThat(event.eventType()).isEqualTo(ProjectDataReadyEvent.PROJECT_NEW);
+        assertThat(event.eventKey()).startsWith("PROJECT-IMPORT-");
+        assertThat(event.successCount()).isEqualTo(1);
+        assertThat(event.failCount()).isEqualTo(2);
+        assertThat(event.projectId()).isNull();
+        assertThat(event.projectIds()).containsExactly(100L);
+    }
+
+    @Test
+    @DisplayName("导入项目：全部行跳过时不发布 PROJECT_NEW 事件")
+    void shouldNotPublishEventWhenNothingImported() {
+        ProjectImportRow duplicate = row("3401002026001", "已存在项目", true);
+        when(projectMapper.selectCount(any(Wrapper.class))).thenReturn(1L);
+
+        ProjectImportResultVO result = service.importProjects(request(duplicate));
+
+        assertThat(result.getImported()).isZero();
+        verify(eventPublisher, never()).publishEvent(any());
     }
 
     @Test

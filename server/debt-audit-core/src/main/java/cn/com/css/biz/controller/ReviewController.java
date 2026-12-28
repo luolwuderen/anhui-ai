@@ -1,5 +1,6 @@
 package cn.com.css.biz.controller;
 
+import cn.com.css.biz.dto.ReportDetailVO;
 import cn.com.css.biz.dto.ReviewBatchRequest;
 import cn.com.css.biz.dto.ReviewDetailVO;
 import cn.com.css.biz.dto.ReviewFlowResultVO;
@@ -51,6 +52,12 @@ public class ReviewController {
     @PreAuthorize("hasAuthority('review:workbench')")
     public Result<ReviewDetailVO> detail(@PathVariable Long runProjectId) {
         return Result.ok(reviewService.detail(runProjectId));
+    }
+
+    @GetMapping("/projects/{runProjectId}/report")
+    @PreAuthorize("hasAuthority('review:workbench')")
+    public Result<ReportDetailVO> report(@PathVariable Long runProjectId) {
+        return Result.ok(reviewService.reportDetail(runProjectId));
     }
 
     @PostMapping("/projects/{runProjectId}/items/{itemId}/confirm")

@@ -264,6 +264,9 @@ public class StrategyServiceImpl implements StrategyService {
         if (request.getAnalysisTypes() == null || request.getAnalysisTypes().isEmpty()) {
             throw new BizException("请至少选择一种分析类型");
         }
+        if (!BizRule.ANALYSIS_TYPES.containsAll(request.getAnalysisTypes())) {
+            throw new BizException("不支持的分析类型：" + String.join(",", request.getAnalysisTypes()));
+        }
         if (request.getRuleIds() == null || request.getRuleIds().isEmpty()) {
             throw new BizException("请至少关联一条规则");
         }

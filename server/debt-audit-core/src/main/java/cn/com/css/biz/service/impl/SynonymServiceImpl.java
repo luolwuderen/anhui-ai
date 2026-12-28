@@ -1,5 +1,6 @@
 package cn.com.css.biz.service.impl;
 
+import cn.com.css.biz.dto.IndicatorOptionVO;
 import cn.com.css.biz.dto.SynonymSaveRequest;
 import cn.com.css.biz.dto.SynonymTrialVO;
 import cn.com.css.biz.entity.BizIndicator;
@@ -26,6 +27,9 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * {@link SynonymService} 的默认实现。
@@ -41,18 +45,39 @@ public class SynonymServiceImpl implements SynonymService {
     private final BizIndicatorSynonymWordMapper wordMapper;
 
     @Override
-    public PageResult<BizIndicatorSynonym> page(PageQuery query, String keyword, String status) {
+    public PageResult<BizIndicatorSynonym> page(PageQuery query, String keyword, String indicatorName,
+                                                String indicatorCode, String word, String status) {
+        String nameFilter = trimToNull(indicatorName);
+        String codeFilter = trimToNull(indicatorCode);
+        String wordFilter = trimToNull(word);
+
         LambdaQueryWrapper<BizIndicatorSynonym> wrapper = new LambdaQueryWrapper<BizIndicatorSynonym>()
+                .like(nameFilter != null, BizIndicatorSynonym::getIndicatorName, nameFilter)
+                .like(codeFilter != null, BizIndicatorSynonym::getIndicatorCode, codeFilter)
                 .eq(hasText(status), BizIndicatorSynonym::getStatus, status)
                 .orderByAsc(BizIndicatorSynonym::getIndicatorCode)
                 .orderByAsc(BizIndicatorSynonym::getId);
+
+        if (wordFilter != null) {
+            List<Long> wordGroupIds = wordMapper.selectList(new LambdaQueryWrapper<BizIndicatorSynonymWord>()
+                            .like(BizIndicatorSynonymWord::getWord, wordFilter))
+                    .stream().map(BizIndicatorSynonymWord::getGroupId).distinct().toList();
+            if (wordGroupIds.isEmpty()) {
+                // 同义词条件无命中时直接收敛为空集，避免 IN 空集合在不同数据库下的语法差异。
+                wrapper.apply("1 = 0");
+            } else {
+                wrapper.in(BizIndicatorSynonym::getId, wordGroupIds);
+            }
+        }
+
         if (hasText(keyword)) {
+            String normalizedKeyword = keyword.trim();
             List<Long> groupIds = wordMapper.selectList(new LambdaQueryWrapper<BizIndicatorSynonymWord>()
-                            .like(BizIndicatorSynonymWord::getWord, keyword.trim()))
+                            .like(BizIndicatorSynonymWord::getWord, normalizedKeyword))
                     .stream().map(BizIndicatorSynonymWord::getGroupId).distinct().toList();
             wrapper.and(w -> {
-                w.like(BizIndicatorSynonym::getIndicatorName, keyword.trim())
-                        .or().like(BizIndicatorSynonym::getIndicatorCode, keyword.trim());
+                w.like(BizIndicatorSynonym::getIndicatorName, normalizedKeyword)
+                        .or().like(BizIndicatorSynonym::getIndicatorCode, normalizedKeyword);
                 if (!groupIds.isEmpty()) {
                     w.or().in(BizIndicatorSynonym::getId, groupIds);
                 }
@@ -75,9 +100,35 @@ public class SynonymServiceImpl implements SynonymService {
         return stats;
     }
 
+    @Override
+    public List<IndicatorOptionVO> availableIndicators() {
+        List<BizIndicator> indicators = indicatorMapper.selectList(new LambdaQueryWrapper<BizIndicator>()
+                .eq(BizIndicator::getLevel, 2)
+                .orderByAsc(BizIndicator::getCode));
+        Set<Long> savedIndicatorIds = synonymMapper
+                .selectList(new LambdaQueryWrapper<BizIndicatorSynonym>()
+                        .select(BizIndicatorSynonym::getIndicatorId))
+                .stream()
+                .map(BizIndicatorSynonym::getIndicatorId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+        return indicators.stream()
+                .filter(item -> !savedIndicatorIds.contains(item.getId()))
+                .map(item -> {
+                    IndicatorOptionVO vo = new IndicatorOptionVO();
+                    vo.setId(item.getId());
+                    vo.setCode(item.getCode());
+                    vo.setName(item.getName());
+                    vo.setCategory(item.getCategory());
+                    return vo;
+                })
+                .toList();
+    }
+
     @Transactional
     @Override
-    public BizIndicatorSynonym create(SynonymSaveRequest request, String operator) {        BizIndicator indicator = resolveIndicator(request.getIndicatorId());
+    public BizIndicatorSynonym create(SynonymSaveRequest request, String operator) {
+        BizIndicator indicator = resolveIndicator(request.getIndicatorId());
         Long exists = synonymMapper.selectCount(new LambdaQueryWrapper<BizIndicatorSynonym>()
                 .eq(BizIndicatorSynonym::getIndicatorId, indicator.getId()));
         if (exists != null && exists > 0) {
@@ -274,5 +325,13 @@ public class SynonymServiceImpl implements SynonymService {
 
     private boolean hasText(String value) {
         return value != null && !value.isBlank();
+    }
+
+    private String trimToNull(String value) {
+        if (value == null) {
+            return null;
+        }
+        String trimmed = value.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 }

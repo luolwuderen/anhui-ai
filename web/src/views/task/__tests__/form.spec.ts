@@ -62,7 +62,7 @@ const projects = [
     projectType: '园区基础设施',
     fundField: '产业园区基础设施领域',
     applyAmount: 28500,
-    maturity: 100
+    materialCompleteness: 100
   },
   {
     id: 2,
@@ -73,7 +73,7 @@ const projects = [
     projectType: '保障性安居工程',
     fundField: '保障性安居领域',
     applyAmount: 15200,
-    maturity: 33
+    materialCompleteness: 33
   }
 ]
 
@@ -101,7 +101,7 @@ const RegionSelectStub = {
 
 const dicts = {
   task_exec_mode: [
-    { code: 'AUTO', name: '自动执行', remark: '批次数据就绪即触发' },
+    { code: 'AUTO', name: '自动执行', remark: '新项目入库即触发' },
     { code: 'TIMER', name: '定时执行', remark: '按固定周期自动运行' },
     { code: 'MANUAL', name: '手动执行', remark: '仅保存配置，人工发起' }
   ],
@@ -147,6 +147,26 @@ const projectOptions = {
   batches: ['发行申报·2026年第3批次', '需求申报·2026年第3批次'],
   projectTypes: ['园区基础设施', '保障性安居工程', '市政基础设施'],
   fundFields: ['产业园区基础设施领域', '保障性安居领域']
+}
+
+function mockImportTaskDetail(projectIds: number[] = []) {
+  mocks.route.params = { id: '3' }
+  mocks.fetchTaskDetail.mockResolvedValue({
+    id: 3,
+    name: '导入清单任务',
+    execMode: 'AUTO',
+    publishStatus: 'DISABLED',
+    projectCount: projectIds.length,
+    remark: '',
+    projectIds,
+    workflowId: null,
+    configJson: JSON.stringify({
+      exec: 'AUTO',
+      trigger: 'PROJECT_NEW',
+      projMode: 'import',
+      scope: {}
+    })
+  })
 }
 
 async function mountForm(): Promise<VueWrapper> {
@@ -214,17 +234,15 @@ describe('新建/编辑任务页（原型布局）', () => {
       '定时执行',
       '手动执行'
     ])
-    expect(wrapper.text()).toContain('批次数据就绪即触发')
-    const sourceInput = wrapper
-      .findAll('.form-grid input[readonly]')
-      .find((input) => (input.element as HTMLInputElement).value.includes('中间库'))
-    expect((sourceInput?.element as HTMLInputElement | undefined)?.value).toBe(
-      '中间库（区县上报 / 地市上报项目数据）'
-    )
-    expect(wrapper.findAll('.form-grid select')[0].findAll('option').map((i) => i.text())).toEqual([
-      '地市审核',
-      '省厅审核'
-    ])
+    expect(wrapper.text()).toContain('新项目入库即触发')
+    expect(wrapper.text()).not.toContain('审核层级')
+    expect(wrapper.text()).not.toContain('数据来源')
+    expect(wrapper.text()).not.toContain('中间库（区县上报 / 地市上报项目数据）')
+    const triggerField = wrapper
+      .findAll('.nt-cfg .field')
+      .find((field) => field.find('label').text() === '触发事件')
+    expect((triggerField?.find('input').element as HTMLInputElement | undefined)?.value).toBe('新项目入库')
+    expect(triggerField?.find('select').exists()).toBe(false)
     expect(wrapper.findAll('.nt-mode')[0].classes()).toContain('on')
     expect(wrapper.findAll('.wz-grid select')).toHaveLength(5)
     expect(wrapper.findAll('.wz-grid select')[0].findAll('option').map((item) => item.text())).toEqual([
@@ -236,10 +254,8 @@ describe('新建/编辑任务页（原型布局）', () => {
       expect.arrayContaining(['task_exec_mode', 'task_miss_policy'])
     )
     expect(mocks.fetchProjectOptions).toHaveBeenCalledTimes(1)
-    expect(wrapper.findAll('.pm-switch .pm-sw').map((item) => item.text())).toEqual([
-      '按条件归集',
-      '导入项目清单'
-    ])
+    expect(wrapper.find('.pm-switch').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('导入项目清单')
     expect(wrapper.find('.wz-foot').text()).toContain('保存')
   })
 
@@ -248,7 +264,7 @@ describe('新建/编辑任务页（原型布局）', () => {
 
     expect(mocks.fetchWorkflows).toHaveBeenCalledTimes(1)
     const options = wrapper
-      .findAll('.form-grid select')[1]
+      .findAll('.form-grid select')[0]
       .findAll('option')
       .map((item) => item.text())
     expect(options).toEqual([
@@ -294,6 +310,7 @@ describe('新建/编辑任务页（原型布局）', () => {
     expect(config.projMode).toBe('cond')
     expect(config.auditTier).toBe('CITY')
     expect(config.dataSource).toBe('MIDDLE_DB')
+    expect(config.trigger).toBe('PROJECT_NEW')
     expect(config.scope.region).toBe('瑶海区')
     expect(config.scope.regionCode).toBe('340102')
     expect(config.scope.regionPath).toBe('安徽省 / 瑶海区')
@@ -321,18 +338,18 @@ describe('新建/编辑任务页（原型布局）', () => {
     )
   })
 
-  it('导入项目清单需先勾选并加入任务后才能保存', async () => {
+  it('历史导入清单任务仍可勾选并加入任务后保存', async () => {
+    mockImportTaskDetail()
     const wrapper = await mountForm()
-    await nameInput(wrapper).setValue('导入清单任务')
-    await wrapper.findAll('.pm-switch .pm-sw')[1].trigger('click')
 
+    expect(wrapper.find('.pm-switch').exists()).toBe(false)
     expect(wrapper.find('.pm-tb').exists()).toBe(true)
     expect(wrapper.findAll('.pm-tb tbody tr')).toHaveLength(2)
 
     await saveButton(wrapper).trigger('click')
     await flushPromises()
     expect(mocks.toast).toHaveBeenCalledWith('请先勾选项目并点「导入任务」', 'warn')
-    expect(mocks.createTask).not.toHaveBeenCalled()
+    expect(mocks.updateTask).not.toHaveBeenCalled()
 
     await wrapper.findAll('.pm-tb tbody tr')[0].find('input[type="checkbox"]').setValue(true)
     await wrapper.findAll('.toolbar .btn')[0].trigger('click')
@@ -341,8 +358,8 @@ describe('新建/编辑任务页（原型布局）', () => {
     await saveButton(wrapper).trigger('click')
     await flushPromises()
 
-    expect(mocks.createTask).toHaveBeenCalledTimes(1)
-    const payload = mocks.createTask.mock.calls[0][0]
+    expect(mocks.updateTask).toHaveBeenCalledTimes(1)
+    const payload = mocks.updateTask.mock.calls[0][1]
     expect(payload.projectIds).toEqual([1])
     expect(configOf(payload).projMode).toBe('import')
   })
@@ -360,6 +377,7 @@ describe('新建/编辑任务页（原型布局）', () => {
       workflowId: 7,
       configJson: JSON.stringify({
         exec: 'TIMER',
+        trigger: 'BATCH_READY',
         freq: 'WEEKLY',
         time: '03:30',
         miss: 'SKIP',
@@ -383,7 +401,7 @@ describe('新建/编辑任务页（原型布局）', () => {
     expect(wrapper.findAll('.nt-mode')[1].classes()).toContain('on')
     const freqSelect = wrapper.findAll('.nt-cfg select')[0].element as HTMLSelectElement
     expect(freqSelect.value).toBe('WEEKLY')
-    expect(wrapper.findAll('.pm-switch .pm-sw')[1].classes()).toContain('on')
+    expect(wrapper.find('.pm-switch').exists()).toBe(false)
     expect(wrapper.find('.wz-stat').text()).toContain('已加入任务 1 个')
 
     await nameInput(wrapper).setValue('第6批次复核（修订）')
@@ -394,11 +412,12 @@ describe('新建/编辑任务页（原型布局）', () => {
     const [id, payload] = mocks.updateTask.mock.calls[0]
     expect(id).toBe(3)
     expect(payload).toMatchObject({ name: '第6批次复核（修订）', execMode: 'TIMER', workflowId: 7 })
+    expect(configOf(payload).trigger).toBe('PROJECT_NEW')
   })
 
-  it('导入按钮打开批量导入弹窗，删除后重新加载项目', async () => {
+  it('历史导入清单任务保留批量导入弹窗，删除后重新加载项目', async () => {
+    mockImportTaskDetail([2])
     const wrapper = await mountForm()
-    await wrapper.findAll('.pm-switch .pm-sw')[1].trigger('click')
 
     await wrapper.findAll('.toolbar .btn')[2].trigger('click')
     expect(wrapper.find('.imp-stub').exists()).toBe(true)

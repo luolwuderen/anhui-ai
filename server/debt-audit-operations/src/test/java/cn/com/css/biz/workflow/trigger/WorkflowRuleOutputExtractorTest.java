@@ -64,6 +64,42 @@ class WorkflowRuleOutputExtractorTest {
     }
 
     @Test
+    @DisplayName("解析 Dify Code 节点序列化的 items_json 字符串")
+    void extractItemsJsonString() {
+        Map<String, Object> output = Map.of(
+                "conclusion", "FAIL",
+                "items_json", """
+                        [{"ruleCode":"R-2026-110","ruleName":"材料内容完整","conclusion":"FAIL",
+                          "riskLevel":"HIGH","basis":"缺少资产权属内容","ruleId":41}]
+                        """
+        );
+
+        List<ExecutedRuleResult> rules = WorkflowRuleOutputExtractor.extract(output, 15L);
+
+        assertThat(rules).hasSize(1);
+        assertThat(rules.get(0).ruleCode()).isEqualTo("R-2026-110");
+        assertThat(rules.get(0).ruleId()).isEqualTo(41L);
+        assertThat(rules.get(0).conclusion()).isEqualTo("FAIL");
+        assertThat(rules.get(0).basis()).contains("资产权属");
+    }
+
+    @Test
+    @DisplayName("解析 report_json 字符串内的 items 数组")
+    void extractReportJsonString() {
+        Map<String, Object> output = Map.of(
+                "report_json", """
+                        {"conclusion":"PASS","items":[{"code":"R-2026-063","status":"PASS"}]}
+                        """
+        );
+
+        List<ExecutedRuleResult> rules = WorkflowRuleOutputExtractor.extract(output, 15L);
+
+        assertThat(rules).hasSize(1);
+        assertThat(rules.get(0).ruleCode()).isEqualTo("R-2026-063");
+        assertThat(rules.get(0).conclusion()).isEqualTo("PASS");
+    }
+
+    @Test
     @DisplayName("按项目 ID 从 projects 数组选择规则")
     void extractProjectRules() {
         Map<String, Object> output = Map.of(

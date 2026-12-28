@@ -15,6 +15,8 @@ public class DifyRunVO {
     private Long id;
     private String runNo;
     private Long workflowId;
+    private String bizType;
+    private Long bizId;
     private String appId;
     private String taskId;
     private String difyRunId;

@@ -99,7 +99,7 @@ class StrategyServiceTest {
     void shouldRejectStrategyWithoutRule() {
         StrategySaveRequest request = new StrategySaveRequest();
         request.setName("跨文档关键数值一致性");
-        request.setAnalysisTypes(List.of("CONSISTENCY"));
+        request.setAnalysisTypes(List.of("RATIONALITY"));
 
         assertThatThrownBy(() -> service.create(request, "李晨霞"))
                 .isInstanceOf(BizException.class)
@@ -110,7 +110,7 @@ class StrategyServiceTest {
         BizRuleStrategy strategy = new BizRuleStrategy();
         strategy.setId(id);
         strategy.setName("跨文档关键数值一致性");
-        strategy.setAnalysisTypes("CONSISTENCY");
+        strategy.setAnalysisTypes("RATIONALITY");
         strategy.setFundField(fundField);
         strategy.setProjectTypes(projectTypes);
         strategy.setStatus(BizRuleStrategy.STATUS_EFFECTIVE);

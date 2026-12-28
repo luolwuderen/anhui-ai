@@ -4,13 +4,16 @@ import cn.com.css.biz.ai.AiChatResult;
 import cn.com.css.biz.ai.exception.AiModelException;
 import cn.com.css.biz.ai.AiModelGateway;
 import cn.com.css.biz.dto.AiTestResultVO;
+import cn.com.css.biz.dto.RuleCategorySaveRequest;
 import cn.com.css.biz.dto.RuleEvalResult;
 import cn.com.css.biz.dto.RuleSaveRequest;
 import cn.com.css.biz.dto.RuleTestResultVO;
 import cn.com.css.biz.entity.BizRule;
+import cn.com.css.biz.entity.BizRuleCategory;
 import cn.com.css.biz.entity.BizRuleVersion;
 import cn.com.css.biz.mapper.BizAiPromptMapper;
 import cn.com.css.biz.mapper.BizRuleCaseMapper;
+import cn.com.css.biz.mapper.BizRuleCategoryMapper;
 import cn.com.css.biz.mapper.BizRuleMapper;
 import cn.com.css.biz.mapper.BizRuleOcrItemMapper;
 import cn.com.css.biz.mapper.BizRuleSealItemMapper;
@@ -44,6 +47,8 @@ class RuleServiceTest {
     @Mock
     private BizRuleMapper ruleMapper;
     @Mock
+    private BizRuleCategoryMapper categoryMapper;
+    @Mock
     private BizRuleSealItemMapper sealItemMapper;
     @Mock
     private BizRuleOcrItemMapper ocrItemMapper;
@@ -62,7 +67,7 @@ class RuleServiceTest {
 
     @BeforeEach
     void setUp() {
-        service = new RuleServiceImpl(ruleMapper, sealItemMapper, ocrItemMapper, versionMapper,
+        service = new RuleServiceImpl(ruleMapper, categoryMapper, sealItemMapper, ocrItemMapper, versionMapper,
                 caseMapper, new RuleExpressionEngine(), new ObjectMapper(), aiGateway,
                 new AiPromptServiceImpl(promptMapper, dictItemMapper),
                 new cn.com.css.biz.queue.impl.ResourceQueueServiceImpl(
@@ -173,6 +178,38 @@ class RuleServiceTest {
     }
 
     @Test
+    @DisplayName("可新增一级规则分类并生成唯一编码")
+    void shouldCreateRuleCategory() {
+        when(categoryMapper.selectCount(any())).thenReturn(0L);
+        RuleCategorySaveRequest request = new RuleCategorySaveRequest();
+        request.setName("专项收入类");
+
+        BizRuleCategory category = service.createCategory(request, "系统管理员");
+
+        ArgumentCaptor<BizRuleCategory> captor = ArgumentCaptor.forClass(BizRuleCategory.class);
+        verify(categoryMapper).insert(captor.capture());
+        assertThat(captor.getValue().getParentId()).isZero();
+        assertThat(captor.getValue().getCategoryName()).isEqualTo("专项收入类");
+        assertThat(captor.getValue().getCategoryCode()).startsWith("CUSTOM_");
+        assertThat(category).isNotNull();
+    }
+
+    @Test
+    @DisplayName("分类下仍有规则时禁止删除")
+    void shouldRejectDeleteCategoryWithRules() {
+        BizRuleCategory category = new BizRuleCategory();
+        category.setId(11L);
+        category.setParentId(0L);
+        when(categoryMapper.selectById(11L)).thenReturn(category);
+        when(categoryMapper.selectCount(any())).thenReturn(0L);
+        when(ruleMapper.selectCount(any())).thenReturn(3L);
+
+        assertThatThrownBy(() -> service.deleteCategory(11L, "系统管理员"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("仍有规则");
+    }
+
+    @Test
     @DisplayName("表达式测试返回通过结论与耗时")
     void shouldReturnTestResult() {
         RuleTestResultVO result = service.test("EQ(IMPL-A01@SFA, UNIT-D01@UNIT)",
@@ -200,7 +237,7 @@ class RuleServiceTest {
         RuleSaveRequest request = new RuleSaveRequest();
         request.setCode("R-2026-099");
         request.setName("项目名称一致性校验");
-        request.setAnalysisType(BizRule.ANA_CONSISTENCY);
+        request.setAnalysisType(BizRule.ANA_RATIONALITY);
         request.setRuleType(BizRule.TYPE_CODE);
         request.setL1("项目一致性");
         request.setL2("项目名称是否一致");

@@ -34,8 +34,11 @@ import java.time.Duration;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
 
 @Service
 @RequiredArgsConstructor
@@ -86,7 +89,9 @@ public class TaskRunServiceImpl implements TaskRunService {
 
     @Override
     public Long execute(Long taskId) {
-        return start(taskService.requireAccessible(taskId));
+        BizTask task = taskService.requireAccessible(taskId);
+        List<Long> projectIds = taskProjectMapper.selectProjectIds(taskId);
+        return start(task, projectIds, projectIds.size(), BizTaskRun.SCOPE_FULL);
     }
 
     @Override
@@ -95,10 +100,30 @@ public class TaskRunServiceImpl implements TaskRunService {
         if (task == null) {
             throw new BizException("任务不存在");
         }
-        return start(task);
+        List<Long> projectIds = taskProjectMapper.selectProjectIds(taskId);
+        return start(task, projectIds, projectIds.size(), BizTaskRun.SCOPE_FULL);
     }
 
-    private Long start(BizTask task) {
+    @Override
+    public Long executeProjectsScheduled(Long taskId, List<Long> requestedProjectIds) {
+        BizTask task = taskMapper.selectById(taskId);
+        if (task == null) {
+            throw new BizException("任务不存在");
+        }
+        List<Long> boundProjectIds = taskProjectMapper.selectProjectIds(taskId);
+        Set<Long> boundSet = new LinkedHashSet<>(boundProjectIds);
+        List<Long> projectIds = requestedProjectIds == null ? List.of() : requestedProjectIds.stream()
+                .filter(Objects::nonNull)
+                .distinct()
+                .filter(boundSet::contains)
+                .toList();
+        if (projectIds.isEmpty()) {
+            throw new BizException("本次事件新增项目已不在任务清单中，无需执行");
+        }
+        return start(task, projectIds, boundProjectIds.size(), BizTaskRun.SCOPE_INCREMENTAL);
+    }
+
+    private Long start(BizTask task, List<Long> projectIds, int taskProjectCount, String execScope) {
         Long taskId = task.getId();
         if (!BizTask.STATUS_PUBLISHED.equals(task.getPublishStatus())) {
             throw new BizException("仅已发布任务可执行");
@@ -107,8 +132,7 @@ public class TaskRunServiceImpl implements TaskRunService {
         if (latest != null && BizTaskRun.STATUS_RUNNING.equals(latest.getStatus())) {
             throw new BizException("任务正在执行中，请先终止后再执行");
         }
-        List<Long> projectIds = taskProjectMapper.selectProjectIds(taskId);
-        if (projectIds.isEmpty()) {
+        if (projectIds == null || projectIds.isEmpty()) {
             throw new BizException("任务未配置项目，无法执行");
         }
 
@@ -118,6 +142,7 @@ public class TaskRunServiceImpl implements TaskRunService {
         run.setRoundNo(roundNo);
         run.setStatus(BizTaskRun.STATUS_RUNNING);
         run.setEngine(task.getWorkflowId() == null ? BizTaskRun.ENGINE_BUILTIN : BizTaskRun.ENGINE_WORKFLOW);
+        run.setExecScope(execScope);
         run.setTotalCount(projectIds.size());
         run.setPassCount(0);
         run.setFailCount(0);
@@ -143,7 +168,7 @@ public class TaskRunServiceImpl implements TaskRunService {
         update.setId(taskId);
         update.setExecStatus("RUNNING");
         update.setExecRound("第" + roundNo + "轮（执行中）");
-        update.setProjectCount(projectIds.size());
+        update.setProjectCount(taskProjectCount);
         update.setUpdateTime(LocalDateTime.now());
         taskMapper.updateById(update);
 
@@ -179,16 +204,21 @@ public class TaskRunServiceImpl implements TaskRunService {
             input.put("taskRunId", run.getId());
             input.put("projectId", row.getProjectId());
             input.put("projectIds", List.of(row.getProjectId()));
+            // 先置运行中，避免异步工作流极快结束时终态回写被提交后的 RUNNING 更新覆盖。
+            BizTaskRunProject starting = new BizTaskRunProject();
+            starting.setId(row.getId());
+            starting.setStatus(BizTaskRunProject.STATUS_RUNNING);
+            starting.setStartTime(LocalDateTime.now());
+            runProjectMapper.updateById(starting);
             try {
                 Long workflowRunId = gateway.submit(task.getWorkflowId(), input,
                         TaskWorkflowGateway.BIZ_TYPE_TASK_RUN_PROJECT, row.getId());
                 submitted.add(workflowRunId);
-                BizTaskRunProject started = new BizTaskRunProject();
-                started.setId(row.getId());
-                started.setStatus(BizTaskRunProject.STATUS_RUNNING);
-                started.setWorkflowRunId(workflowRunId);
-                started.setStartTime(LocalDateTime.now());
-                runProjectMapper.updateById(started);
+                // 只回写运行 ID，不覆盖监听器可能已经写入的终态、审核项统计和风险等级。
+                BizTaskRunProject runIdUpdate = new BizTaskRunProject();
+                runIdUpdate.setId(row.getId());
+                runIdUpdate.setWorkflowRunId(workflowRunId);
+                runProjectMapper.updateById(runIdUpdate);
             } catch (RuntimeException e) {
                 String message = e.getMessage() == null || e.getMessage().isBlank()
                         ? "流程提交失败" : e.getMessage();

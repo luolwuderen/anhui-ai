@@ -3,6 +3,8 @@
 <mapper namespace="cn.com.css.biz.mapper.BizTaskProjectMapper">
     <insert id="insertBatch">insert into biz_task_project (task_id, project_id) values <foreach collection='projectIds' item='pid' separator=','>(#{taskId}, #{pid})</foreach></insert>
 
+    <insert id="insertIgnoreBatch">insert ignore into biz_task_project (task_id, project_id) values <foreach collection='projectIds' item='pid' separator=','>(#{taskId}, #{pid})</foreach></insert>
+
     <delete id="deleteByTaskId">delete from biz_task_project where task_id = #{taskId}</delete>
 
     <select id="selectProjectIds">select project_id from biz_task_project where task_id = #{taskId} order by project_id asc</select>

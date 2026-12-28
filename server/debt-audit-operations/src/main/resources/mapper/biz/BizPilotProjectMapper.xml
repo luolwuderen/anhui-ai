@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cn.com.css.biz.mapper.BizPilotProjectMapper">
-    <select id="selectByBatch">select id, project_id as projectId, project_code as projectCode, project_name as projectName, unit, project_type as projectType, apply_amount as applyAmount, maturity, run_project_id as runProjectId, status, risk_level as riskLevel, review_status as reviewStatus, review_result as reviewResult, item_total as itemTotal, duration, message, start_time as startTime, end_time as endTime from biz_pilot_project where batch_id = #{batchId} order by project_id asc</select>
+    <select id="selectByBatch">select id, project_id as projectId, project_code as projectCode, project_name as projectName, unit, project_type as projectType, apply_amount as applyAmount, material_completeness as materialCompleteness, run_project_id as runProjectId, status, risk_level as riskLevel, review_status as reviewStatus, review_result as reviewResult, item_total as itemTotal, duration, message, start_time as startTime, end_time as endTime from biz_pilot_project where batch_id = #{batchId} order by project_id asc</select>
 
     <select id="selectRowsByBatch">select * from biz_pilot_project where batch_id = #{batchId} order by project_id asc</select>
 </mapper>

@@ -3,6 +3,7 @@ package cn.com.css.biz.service;
 import cn.com.css.biz.dto.SyncOverviewVO;
 import cn.com.css.biz.entity.BizProject;
 import cn.com.css.biz.entity.BizProjectCandidate;
+import cn.com.css.biz.event.ProjectDataReadyEvent;
 import cn.com.css.biz.entity.BizSyncCursor;
 import cn.com.css.biz.entity.BizSyncLog;
 import cn.com.css.biz.entity.BizSyncLogItem;
@@ -31,6 +32,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -141,6 +143,11 @@ class SyncServiceTest {
         assertThat(cursor.getCursorValue()).isEqualTo("2026-12-02 10:00:00");
         verify(syncCursorMapper).updateById(cursor);
         verify(syncLogItemMapper, times(3)).insert(any(BizSyncLogItem.class));
+
+        ArgumentCaptor<ProjectDataReadyEvent> eventCaptor =
+                ArgumentCaptor.forClass(ProjectDataReadyEvent.class);
+        verify(eventPublisher, times(1)).publishEvent(eventCaptor.capture());
+        assertThat(eventCaptor.getValue().eventType()).isEqualTo(ProjectDataReadyEvent.BATCH_READY);
     }
 
     @Test

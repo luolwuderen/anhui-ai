@@ -8,21 +8,50 @@
           启用 {{ stats.enabled }} 组 · 同义词 {{ stats.words }} 条
         </span>
       </h3>
-      <div class="toolbar" style="margin-bottom: 16px">
-        <input
-          v-model="query.keyword"
-          class="search"
-          placeholder="指标名称 / 编码 / 同义词搜索"
-          @input="onSearch"
-        />
-        <select v-model="query.status" class="filter-select" style="width: 112px" @change="onSearch">
-          <option value="">全部状态</option>
-          <option v-for="item in statusOptions" :key="item.code" :value="item.code">{{ item.name }}</option>
-        </select>
-        <button v-perm="'indicator:syn:test'" class="btn ghost small" style="margin-left: auto" @click="openTrial">
-          同义词试算
+      <div class="syn-filter-bar">
+        <div class="syn-filters">
+          <div class="syn-filter-item">
+            <label>指标名称</label>
+            <input
+              v-model="query.indicatorName"
+              class="syn-filter-control"
+              placeholder="请输入指标名称"
+              @keyup.enter="onSearch"
+            />
+          </div>
+          <div class="syn-filter-item">
+            <label>指标编码</label>
+            <input
+              v-model="query.indicatorCode"
+              class="syn-filter-control syn-filter-code"
+              placeholder="请输入编码"
+              @keyup.enter="onSearch"
+            />
+          </div>
+          <div class="syn-filter-item">
+            <label>同义词</label>
+            <input
+              v-model="query.word"
+              class="syn-filter-control"
+              placeholder="请输入同义词"
+              @keyup.enter="onSearch"
+            />
+          </div>
+          <div class="syn-filter-item">
+            <label>状态</label>
+            <select v-model="query.status" class="filter-select syn-filter-status" @change="onSearch">
+              <option value="">全部状态</option>
+              <option v-for="item in statusOptions" :key="item.code" :value="item.code">{{ item.name }}</option>
+            </select>
+          </div>
+          <div class="syn-filter-actions">
+            <button class="btn primary small" @click="onSearch">查询</button>
+            <button class="btn ghost small" @click="resetSearch">重置</button>
+          </div>
+        </div>
+        <button v-perm="'indicator:syn:create'" class="btn primary small syn-create-btn" @click="openCreate">
+          ＋ 新增词组
         </button>
-        <button v-perm="'indicator:syn:create'" class="btn primary small" @click="openCreate">＋ 新增词组</button>
       </div>
       <table>
         <thead>
@@ -53,7 +82,7 @@
                 {{ statusLabel(group.status) }}
               </span>
             </td>
-            <td>{{ group.operator || '—' }}</td>
+            <td>{{ operatorName(group.operator) }}</td>
             <td class="syn-ops">
               <a v-perm="'indicator:syn:update'" @click="openEdit(group)">编辑</a>
               <i style="font-style: normal; color: #d1d5db"> · </i>
@@ -103,7 +132,7 @@
             <div class="field">
               <label>指标名称 <em>*</em></label>
               <select v-model.number="formState.indicatorId">
-                <option v-for="item in options" :key="item.id" :value="item.id">
+                <option v-for="item in selectOptions" :key="item.id" :value="item.id">
                   {{ item.name }}（{{ item.code }}）
                 </option>
               </select>
@@ -145,62 +174,6 @@
       </div>
     </div>
 
-    <div v-if="trialState.show" class="modal-mask" @click.self="trialState.show = false">
-      <div class="modal" style="width: 640px">
-        <div class="modal-head">
-          同义词匹配试算
-          <span class="x" @click="trialState.show = false">✕</span>
-        </div>
-        <div class="modal-body">
-          <div class="field">
-            <label>原文片段</label>
-            <textarea
-              v-model="trialState.text"
-              rows="3"
-              placeholder="粘贴材料原文，如：本项目概算总投资 401,328.44 万元，本息覆盖倍数 1.61"
-              style="width: 100%; padding: 8px 10px; border: 1px solid #d1d5db; border-radius: 6px; font-size: 12.5px; font-family: inherit; line-height: 1.7; resize: vertical"
-            ></textarea>
-          </div>
-          <div style="margin-top: 8px">
-            <button class="btn primary small" :disabled="trialState.loading" @click="runTrial">
-              {{ trialState.loading ? '试算中…' : '开始试算' }}
-            </button>
-          </div>
-          <div v-if="trialState.result" style="margin-top: 12px">
-            <div style="font-size: 11.5px; color: #6b7280; margin-bottom: 6px">归一化文本：</div>
-            <div class="syn-mono">{{ trialState.result.normalized }}</div>
-            <div v-if="!trialState.result.matched" style="margin-top: 10px; font-size: 12.5px; color: #a32d2d">
-              {{ trialState.result.message }}
-            </div>
-            <template v-else>
-              <table style="margin-top: 10px">
-                <thead>
-                  <tr>
-                    <th style="width: 26%">命中原文</th>
-                    <th style="width: 30%">归一到指标</th>
-                    <th style="width: 104px">编码</th>
-                    <th style="width: 92px">位置</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr v-for="hit in trialState.result.hits" :key="`${hit.indicatorCode}-${hit.word}`">
-                    <td><b style="font-weight: 500">{{ hit.word }}</b></td>
-                    <td>{{ hit.indicatorName }}</td>
-                    <td style="white-space: nowrap">{{ hit.indicatorCode }}</td>
-                    <td style="text-align: center; color: #6b7280; white-space: nowrap">第 {{ hit.position }} 字符</td>
-                  </tr>
-                </tbody>
-              </table>
-              <div style="margin-top: 8px; font-size: 12px; color: #0f6e56">{{ trialState.result.message }}</div>
-            </template>
-          </div>
-        </div>
-        <div class="modal-foot">
-          <button class="btn ghost" @click="trialState.show = false">关 闭</button>
-        </div>
-      </div>
-    </div>
-
     <div v-if="deleteState.show" class="modal-mask">
       <div class="modal" style="width: 440px">
         <div class="modal-head">
@@ -232,10 +205,9 @@ import { computed, onMounted, reactive, ref } from 'vue'
 import {
   createSynonym,
   deleteSynonym,
-  fetchIndicatorOptions,
+  fetchAvailableIndicatorOptions,
   fetchSynonymPage,
   fetchSynonymStats,
-  trialSynonym,
   updateSynonym,
   updateSynonymStatus
 } from '@/api/indicator'
@@ -246,9 +218,24 @@ import { toast } from '@/utils/feedback'
 const records = ref<any[]>([])
 const total = ref(0)
 const options = ref<any[]>([])
+const editingOption = ref<any | null>(null)
+const selectOptions = computed(() => {
+  const current = editingOption.value
+  if (current && !options.value.some((item) => item.id === current.id)) {
+    return [current, ...options.value]
+  }
+  return options.value
+})
 const dicts = ref<DictMap>({})
 const stats = reactive({ total: 0, enabled: 0, words: 0 })
-const query = reactive({ pageNum: 1, pageSize: 10, keyword: '', status: '' })
+const query = reactive({
+  pageNum: 1,
+  pageSize: 10,
+  indicatorName: '',
+  indicatorCode: '',
+  word: '',
+  status: ''
+})
 const saving = ref(false)
 const deleting = ref(false)
 const editingId = ref<number | null>(null)
@@ -261,7 +248,6 @@ const formState = reactive({
   words: [] as string[],
   wordInput: ''
 })
-const trialState = reactive({ show: false, text: '', loading: false, result: null as any })
 const deleteState = reactive<{ show: boolean; target: any }>({ show: false, target: null })
 
 const statusOptions = computed<DictItem[]>(() => dictItems(dicts.value, 'indicator_synonym_status'))
@@ -289,14 +275,16 @@ async function loadDicts() {
 }
 
 async function loadOptions() {
-  options.value = await fetchIndicatorOptions()
+  options.value = await fetchAvailableIndicatorOptions()
 }
 
 async function load() {
   const result = await fetchSynonymPage({
     pageNum: query.pageNum,
     pageSize: query.pageSize,
-    keyword: query.keyword.trim() || undefined,
+    indicatorName: query.indicatorName.trim() || undefined,
+    indicatorCode: query.indicatorCode.trim() || undefined,
+    word: query.word.trim() || undefined,
     status: query.status || undefined
   })
   records.value = result.records || []
@@ -318,7 +306,23 @@ function statusLabel(code?: string) {
   return items.find((item) => item.code === code)?.name || (code === 'DISABLED' ? '停用' : '启用')
 }
 
+/** 历史操作人快照可能把岗位/角色拼在姓名后的括号中，列表只展示姓名。 */
+function operatorName(operator?: string | null) {
+  if (!operator) return '—'
+  const name = operator.replace(/\s*[（(][^（）()]*[）)]\s*$/g, '').trim()
+  return name || '—'
+}
+
 function onSearch() {
+  query.pageNum = 1
+  load()
+}
+
+function resetSearch() {
+  query.indicatorName = ''
+  query.indicatorCode = ''
+  query.word = ''
+  query.status = ''
   query.pageNum = 1
   load()
 }
@@ -336,14 +340,15 @@ function go(page: number) {
   load()
 }
 
-function openCreate() {
-  const used = new Set(records.value.map((group) => group.indicatorId))
-  const target = options.value.find((item) => !used.has(item.id)) || options.value[0]
+async function openCreate() {
+  editingId.value = null
+  editingOption.value = null
+  await loadOptions()
+  const target = options.value[0]
   if (!target) {
-    toast('指标库中暂无可关联的指标', 'warn')
+    toast('所有指标均已配置同义词组', 'warn')
     return
   }
-  editingId.value = null
   formState.indicatorId = target.id
   formState.status = 'ENABLED'
   formState.remark = ''
@@ -352,8 +357,15 @@ function openCreate() {
   formState.show = true
 }
 
-function openEdit(group: any) {
+async function openEdit(group: any) {
   editingId.value = group.id
+  editingOption.value = {
+    id: group.indicatorId,
+    code: group.indicatorCode,
+    name: group.indicatorName,
+    category: group.category
+  }
+  await loadOptions()
   formState.indicatorId = group.indicatorId
   formState.status = group.status
   formState.remark = group.remark || ''
@@ -410,7 +422,8 @@ async function save() {
     }
     formState.show = false
     toast('同义词组已保存，指标提取与规则判定即时生效')
-    await Promise.all([load(), loadStats()])
+    editingOption.value = null
+    await Promise.all([load(), loadStats(), loadOptions()])
   } finally {
     saving.value = false
   }
@@ -434,27 +447,85 @@ async function confirmDelete() {
     await deleteSynonym(deleteState.target.id)
     deleteState.show = false
     toast(`词组「${deleteState.target.indicatorName}」已删除`)
-    await Promise.all([load(), loadStats()])
+    await Promise.all([load(), loadStats(), loadOptions()])
   } finally {
     deleting.value = false
   }
 }
 
-function openTrial() {
-  trialState.result = null
-  trialState.show = true
+</script>
+
+<style scoped>
+.syn-filter-bar {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  margin-bottom: 16px;
 }
 
-async function runTrial() {
-  if (!trialState.text.trim()) {
-    toast('请输入原文片段', 'warn')
-    return
-  }
-  trialState.loading = true
-  try {
-    trialState.result = await trialSynonym(trialState.text.trim())
-  } finally {
-    trialState.loading = false
+.syn-filters {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  min-width: 0;
+}
+
+.syn-filter-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.syn-filter-item label {
+  flex: none;
+  font-size: 12.5px;
+  color: #5b6675;
+  white-space: nowrap;
+}
+
+.syn-filter-control {
+  width: 168px;
+  height: 32px;
+  padding: 0 11px;
+  border: 1px solid #dfe6ee;
+  border-radius: 8px;
+  background: #fff;
+  font-size: 12.5px;
+  font-family: inherit;
+  color: #374151;
+  box-sizing: border-box;
+}
+
+.syn-filter-code {
+  width: 132px;
+}
+
+.syn-filter-control:focus {
+  outline: none;
+  border-color: #185fa5;
+  box-shadow: 0 0 0 2px rgba(24, 95, 165, 0.1);
+}
+
+.syn-filter-status {
+  width: 112px;
+}
+
+.syn-filter-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.syn-create-btn {
+  flex: none;
+}
+
+@media (max-width: 1280px) {
+  .syn-create-btn {
+    margin-left: 0;
   }
 }
-</script>
+</style>

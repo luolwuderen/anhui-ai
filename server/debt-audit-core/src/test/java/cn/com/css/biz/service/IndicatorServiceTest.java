@@ -13,9 +13,12 @@ import cn.com.css.biz.mapper.BizIndicatorSynonymMapper;
 import cn.com.css.biz.mapper.BizIndicatorSynonymWordMapper;
 import cn.com.css.biz.service.impl.IndicatorServiceImpl;
 import cn.com.css.common.exception.BizException;
+import cn.com.css.system.entity.SysDictItem;
+import cn.com.css.system.mapper.SysDictItemMapper;
 
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
+import org.apache.poi.ss.usermodel.WorkbookFactory;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -48,12 +51,17 @@ class IndicatorServiceTest {
     private BizIndicatorSynonymWordMapper synonymWordMapper;
     @Mock
     private IndicatorExtractService extractService;
+    @Mock
+    private SysDictItemMapper dictItemMapper;
 
     private IndicatorService service;
+    private final IndicatorTrialFileParser trialFileParser = new IndicatorTrialFileParser();
 
     @BeforeEach
     void setUp() {
-        service = new IndicatorServiceImpl(indicatorMapper, synonymMapper, synonymWordMapper, extractService);
+        service = new IndicatorServiceImpl(
+                indicatorMapper, synonymMapper, synonymWordMapper, extractService,
+                trialFileParser, dictItemMapper);
     }
 
     @Test
@@ -97,7 +105,7 @@ class IndicatorServiceTest {
 
         BizIndicator created = service.create(request, "李晨霞");
 
-        assertThat(created.getCode()).isEqualTo("IMPL-A03");
+        assertThat(created.getCode()).isEqualTo("IMPL-003");
         assertThat(created.getStatus()).isEqualTo(BizIndicator.STATUS_DRAFT);
         assertThat(created.getReferenced()).isZero();
         assertThat(created.getPromptExtract())
@@ -105,6 +113,40 @@ class IndicatorServiceTest {
                 .contains("不得编造")
                 .doesNotContain("以 JSON 输出", "\"值\"", "\"依据片段\"");
         verify(indicatorMapper).insert(created);
+    }
+
+    @Test
+    @DisplayName("空分类首个指标编码从 001 开始")
+    void shouldStartIndicatorSequenceAtOne() {
+        when(indicatorMapper.selectById(1L)).thenReturn(category(1L, "CUS01", "自定义指标"));
+        when(indicatorMapper.selectCount(any())).thenReturn(0L);
+        when(indicatorMapper.selectList(any())).thenReturn(List.of());
+        IndicatorSaveRequest request = new IndicatorSaveRequest();
+        request.setLevel(2);
+        request.setParentId(1L);
+        request.setName("首个指标");
+
+        BizIndicator created = service.create(request, "李晨霞");
+
+        assertThat(created.getShortCode()).isEqualTo("001");
+        assertThat(created.getCode()).isEqualTo("CUS01-001");
+    }
+
+    @Test
+    @DisplayName("保存配置时拒绝修改指标编码")
+    void shouldRejectCodeChangeOnUpdate() {
+        BizIndicator indicator = item(11L, 1L, "IMPL-001", "业主单位", "ENABLED");
+        indicator.setExtractMode("LLM");
+        when(indicatorMapper.selectById(11L)).thenReturn(indicator);
+        when(indicatorMapper.selectCount(any())).thenReturn(0L);
+        IndicatorSaveRequest request = new IndicatorSaveRequest();
+        request.setCode("IMPL-999");
+        request.setName("业主单位");
+
+        assertThatThrownBy(() -> service.update(11L, request, "李晨霞"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("不可修改");
+        verify(indicatorMapper, never()).updateById(any(BizIndicator.class));
     }
 
     @Test
@@ -144,10 +186,10 @@ class IndicatorServiceTest {
 
         BizIndicator moved = service.move(11L, request, "李晨霞");
 
-        assertThat(moved.getCode()).isEqualTo("FIN-B01");
+        assertThat(moved.getCode()).isEqualTo("FIN-001");
         assertThat(moved.getCategory()).isEqualTo("FIN");
         assertThat(moved.getPromptExtract()).contains("《财务评价报告》");
-        assertThat(group.getIndicatorCode()).isEqualTo("FIN-B01");
+        assertThat(group.getIndicatorCode()).isEqualTo("FIN-001");
         verify(synonymMapper).updateById(group);
     }
 
@@ -180,7 +222,44 @@ class IndicatorServiceTest {
         assertThat(preview.getRows())
                 .extracting(row -> row.getReason())
                 .contains("文件内重名", "分类不存在");
-        assertThat(preview.getRows().get(0).getPreCode()).startsWith("IMPL-A");
+        assertThat(preview.getRows().get(0).getPreCode()).isEqualTo("IMPL-001");
+    }
+
+    @Test
+    @DisplayName("导入模板包含标准表头、示例页和下拉选项数据")
+    void shouldBuildImportTemplate() throws Exception {
+        when(indicatorMapper.selectList(any())).thenReturn(List.of(
+                category(1L, "IMPL", "实施方案指标"),
+                category(4L, "UNIT", "单位填报数据")
+        ));
+        when(dictItemMapper.selectListWithTenantFallback(any())).thenReturn(List.of(
+                dictItem("indicator_fragment_mode", "KB", "知识库检索"),
+                dictItem("indicator_extract_mode", "LLM", "大模型提取"),
+                dictItem("indicator_extract_mode", "SQL", "SQL提取")
+        ));
+
+        byte[] bytes = service.importTemplate();
+
+        assertThat(bytes).isNotEmpty();
+        try (org.apache.poi.ss.usermodel.Workbook workbook =
+                     WorkbookFactory.create(new java.io.ByteArrayInputStream(bytes))) {
+            Sheet sheet = workbook.getSheet("指标导入");
+            assertThat(sheet).isNotNull();
+            assertThat(sheet.getRow(0).getCell(0).getStringCellValue()).isEqualTo("一级分类");
+            assertThat(sheet.getRow(0).getCell(2).getStringCellValue()).isEqualTo("片段提取方式");
+            assertThat(workbook.getSheet("填写示例")).isNotNull();
+            assertThat(workbook.getSheet("选项")).isNotNull();
+            assertThat(sheet.getDataValidations()).hasSize(3);
+        }
+    }
+
+    private SysDictItem dictItem(String typeCode, String code, String name) {
+        SysDictItem item = new SysDictItem();
+        item.setTypeCode(typeCode);
+        item.setCode(code);
+        item.setName(name);
+        item.setStatus(1);
+        return item;
     }
 
     @Test
@@ -232,6 +311,48 @@ class IndicatorServiceTest {
         assertThat(result.getConfidence()).isEqualByComparingTo("0.9200");
         assertThat(result.getMessage()).contains("真实提取完成").contains("试提取不写入");
         verify(extractService).extractOne(eq(indicator), any(), isNull());
+    }
+
+    @Test
+    @DisplayName("上传本地材料后解析文本并走试提取，来源显示上传文件名")
+    void shouldTestUploadedMaterial() {
+        BizIndicator indicator = item(12L, 1L, "FIN-B01", "项目名称", "ENABLED");
+        indicator.setExtractMode("LLM");
+        when(indicatorMapper.selectById(12L)).thenReturn(indicator);
+
+        IndicatorExtractService.Result extracted = new IndicatorExtractService.Result();
+        extracted.setValue("XX水库工程项目");
+        extracted.setSourceDoc("指标默认材料名");
+        extracted.setSourceFragment("项目名称：XX水库工程项目");
+        extracted.setConfidence(new java.math.BigDecimal("0.8800"));
+        extracted.setMessage("真实提取完成");
+        when(extractService.extractTrialOne(eq(indicator), any(), isNull())).thenReturn(extracted);
+
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "本地材料.txt", "text/plain", "项目名称：XX水库工程项目".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        IndicatorTestResultVO result = service.testUpload(12L, file);
+
+        assertThat(result.getValue()).isEqualTo("XX水库工程项目");
+        assertThat(result.getSourceDoc()).isEqualTo("本地材料.txt");
+        assertThat(result.getMessage()).contains("本地上传材料已解析").contains("试提取不写入");
+        verify(extractService).extractTrialOne(
+                eq(indicator), org.mockito.ArgumentMatchers.contains("XX水库工程"), isNull());
+    }
+
+    @Test
+    @DisplayName("SQL 指标不允许上传材料试提取")
+    void shouldRejectUploadForSqlIndicator() {
+        BizIndicator indicator = item(13L, 1L, "FIN-B04", "项目总投资", "ENABLED");
+        indicator.setExtractMode("SQL");
+        when(indicatorMapper.selectById(13L)).thenReturn(indicator);
+        MockMultipartFile file = new MockMultipartFile(
+                "file", "a.txt", "text/plain", "内容".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+        assertThatThrownBy(() -> service.testUpload(13L, file))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("SQL");
+        verify(extractService, never()).extractTrialOne(any(), any(), any());
     }
 
     private MockMultipartFile workbook() throws Exception {

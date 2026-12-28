@@ -34,53 +34,88 @@
               v-for="elem in itemElems"
               :key="elem.code"
               class="con-elem-item"
-              :class="{ on: currentElemCode === elem.code }"
+              :class="{ on: currentElemCode === elem.code, 'is-disabled': !isElemEnabled(elem) }"
               @click="currentElemCode = elem.code"
             >
               <span class="con-elem-name">{{ elem.name }}</span>
               <span class="tag" :class="elemTypeTag(elem.elemType)">{{ elemTypeLabel(elem.elemType) }}</span>
-              <span class="con-elem-count">{{ elemContentCount(elem) }}</span>
             </div>
           </div>
         </div>
         <div class="con-elem-main">
           <template v-if="currentElem">
-            <div class="form-grid" style="grid-template-columns: 1fr 1fr 1fr 0.7fr">
-              <div class="field">
-                <label>要素名称</label>
-                <input v-model="currentElem.name" />
+            <div class="con-elem-detail-hd">
+              <div class="con-elem-title-line">
+                <b class="con-elem-title">{{ currentElem.name }}</b>
+                <span class="tag" :class="elemTypeTag(currentElem.elemType)">
+                  {{ elemTypeLabel(currentElem.elemType) }}
+                </span>
+                <span class="tag" :class="isElemEnabled(currentElem) ? 'green' : 'gray'">
+                  {{ elemStatusLabel(currentElem) }}
+                </span>
               </div>
-              <div class="field">
-                <label>要素类型</label>
-                <select v-model="currentElem.elemType">
-                  <option v-for="item in elemTypeOptions" :key="item.code" :value="item.code">{{ item.name }}</option>
-                </select>
-              </div>
-              <div class="field">
-                <label>要素编码</label>
-                <input v-model="currentElem.code" :readonly="!!currentElem.id" :style="currentElem.id ? 'background:#F7F8FA;color:#6B7280' : ''" />
-              </div>
-              <div class="field">
-                <label>是否必填</label>
-                <label class="rule-checkline">
-                  <input v-model="currentElem.required" type="checkbox" :true-value="1" :false-value="0" />
-                  <span>必填</span>
-                </label>
+              <div class="con-elem-ops">
+                <button
+                  v-perm="'rule:conclusion:save'"
+                  type="button"
+                  class="con-elem-action"
+                  @click="toggleElemStatus(currentElem)"
+                >
+                  {{ isElemEnabled(currentElem) ? '停用' : '启用' }}
+                </button>
+                <button
+                  v-perm="'rule:conclusion:save'"
+                  type="button"
+                  class="con-elem-action danger"
+                  @click="removeElem(currentElem)"
+                >
+                  删除要素
+                </button>
               </div>
             </div>
-            <div class="field">
-              <label>要素说明</label>
-              <textarea v-model="currentElem.description" rows="2" />
+
+            <details class="con-elem-meta" :open="!currentElem.id">
+              <summary>基础信息</summary>
+              <div class="form-grid" style="grid-template-columns: 1fr 1fr 1fr 0.7fr">
+                <div class="field">
+                  <label>要素名称</label>
+                  <input v-model="currentElem.name" />
+                </div>
+                <div class="field">
+                  <label>要素类型</label>
+                  <select v-model="currentElem.elemType">
+                    <option v-for="item in elemTypeOptions" :key="item.code" :value="item.code">{{ item.name }}</option>
+                  </select>
+                </div>
+                <div class="field">
+                  <label>要素编码</label>
+                  <input v-model="currentElem.code" :readonly="!!currentElem.id" :style="currentElem.id ? 'background:#F7F8FA;color:#6B7280' : ''" />
+                </div>
+                <div class="field">
+                  <label>是否必填</label>
+                  <label class="rule-checkline">
+                    <input v-model="currentElem.required" type="checkbox" :true-value="1" :false-value="0" />
+                    <span>必填</span>
+                  </label>
+                </div>
+              </div>
+              <div class="field">
+                <label>要素说明</label>
+                <textarea v-model="currentElem.description" rows="2" />
+              </div>
+              <div v-if="currentElem.elemType === 'TEXT'" class="field">
+                <label>文本模板（可选）</label>
+                <input v-model="currentElem.textTemplate" placeholder="如 ${rule_code} ${rule_name}：${rule_conclusion}" />
+              </div>
+            </details>
+
+            <div v-if="currentElem.elemType === 'TEXT'" class="field con-elem-prompt">
+              <label>AI 提示词</label>
+              <textarea v-model="currentElem.prompt" rows="10" />
             </div>
-            <div v-if="currentElem.elemType === 'TEXT'" class="field">
-              <label>AI 生成提示词</label>
-              <textarea v-model="currentElem.prompt" rows="5" />
+            <div v-if="currentElem.elemType === 'SWITCH'" class="rule-hint">
+              开关要素控制在评审结论页是否展示对应区域；停用后，人工复核页不再展示对应结论信息。
             </div>
-            <div v-if="currentElem.elemType === 'TEXT'" class="field">
-              <label>文本模板（可选）</label>
-              <input v-model="currentElem.textTemplate" placeholder="如 ${rule_code} ${rule_name}：${rule_conclusion}" />
-            </div>
-            <div v-if="currentElem.elemType === 'SWITCH'" class="rule-hint">开关要素控制在评审结论页是否展示对应区域。</div>
 
             <template v-if="currentElem.elemType === 'ENUM'">
               <div class="rule-seal-head" style="margin-top: 14px">
@@ -262,6 +297,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref } from 'vue'
+import { ElMessageBox } from 'element-plus'
 import { fetchConclusionConfig, previewConclusion, saveConclusionConfig } from '@/api/rule'
 import { fetchDicts } from '@/api/system'
 import { dictItems, type DictItem, type DictMap } from '@/utils/dict'
@@ -357,8 +393,17 @@ function parseConds(json?: string) {
   }
 }
 
+function nextElemCode() {
+  const codes = new Set(elems.value.map((elem) => elem.code))
+  let index = itemElems.value.length + 1
+  while (codes.has(`CUSTOM_${index}`)) {
+    index += 1
+  }
+  return `CUSTOM_${index}`
+}
+
 function addElem() {
-  const code = `CUSTOM_${itemElems.value.length + 1}`
+  const code = nextElemCode()
   elems.value.push({
     id: null,
     scope: 'ITEM',
@@ -369,13 +414,49 @@ function addElem() {
     description: '',
     prompt: '',
     textTemplate: '',
-    showFlag: 0,
+    showFlag: 1,
     sortNo: itemElems.value.length + 1,
     status: 'EFFECTIVE',
     items: []
   })
   currentElemCode.value = code
   toast('已新增结论要素，保存配置后生效')
+}
+
+function isElemEnabled(elem: any) {
+  return elem?.status !== 'DISABLED' && elem?.showFlag === 1
+}
+
+function elemStatusLabel(elem: any) {
+  return isElemEnabled(elem) ? '启用' : '停用'
+}
+
+function toggleElemStatus(elem: any) {
+  const enabled = isElemEnabled(elem)
+  elem.status = enabled ? 'DISABLED' : 'EFFECTIVE'
+  elem.showFlag = enabled ? 0 : 1
+  toast(`要素「${elem.name}」已${enabled ? '停用' : '启用'}，保存配置后生效`)
+}
+
+async function removeElem(elem: any) {
+  try {
+    await ElMessageBox.confirm(
+      `确认删除要素「${elem.name}」？保存配置后，人工复核页将不再展示该要素及其配置。`,
+      '删除结论要素',
+      { type: 'warning', confirmButtonText: '删除', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+
+  const index = elems.value.findIndex((item) => item === elem)
+  if (index >= 0) {
+    elems.value.splice(index, 1)
+  }
+  if (currentElemCode.value === elem.code) {
+    currentElemCode.value = itemElems.value[0]?.code || ''
+  }
+  toast('要素已删除，保存配置后生效')
 }
 
 function addItem() {
@@ -489,14 +570,120 @@ function elemTypeTag(code?: string) {
   if (code === 'SWITCH') return 'amber'
   return 'gray'
 }
-
-function elemContentCount(elem: any) {
-  if (elem.elemType === 'ENUM') {
-    return elem.items?.length || 0
-  }
-  if (elem.elemType === 'TEXT') {
-    return elem.prompt ? 1 : 0
-  }
-  return 1
-}
 </script>
+
+<style scoped>
+.con-elem-wrap {
+  grid-template-columns: 248px minmax(0, 1fr);
+  padding-bottom: 16px;
+}
+
+.con-elem-wrap .con-elem-side {
+  padding: 16px 0 0 16px;
+  border-right: 0;
+  background: #fff;
+}
+
+.con-elem-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 14px;
+}
+
+.con-elem-wrap .con-elem-item {
+  min-height: 54px;
+  padding: 13px 16px;
+  border: 1px solid #e4e8ef;
+  border-radius: 10px;
+  background: #fff;
+  font-size: 14px;
+}
+
+.con-elem-wrap .con-elem-item.on {
+  border-color: #2f97d1;
+  background: #eef7fd;
+  box-shadow: inset 0 0 0 1px #2f97d1;
+}
+
+.con-elem-item.is-disabled .con-elem-name {
+  color: #98a2b3;
+}
+
+.con-elem-main {
+  margin: 16px 16px 0 0;
+  padding: 20px 22px;
+  border: 1px solid #e1e6ee;
+  border-radius: 12px;
+  background: #fff;
+}
+
+.con-elem-detail-hd {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 18px;
+}
+
+.con-elem-title-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+}
+
+.con-elem-title {
+  font-size: 18px;
+  color: #1f2937;
+}
+
+.con-elem-ops {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex: none;
+}
+
+.con-elem-action {
+  padding: 4px 2px;
+  border: 0;
+  background: transparent;
+  color: #2589c5;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.con-elem-action.danger {
+  color: #c93b32;
+}
+
+.con-elem-meta {
+  margin: 0 0 14px;
+  padding: 10px 14px;
+  border: 1px solid #edf1f6;
+  border-radius: 8px;
+  background: #fbfcfe;
+}
+
+.con-elem-meta > summary {
+  color: #6b7280;
+  font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.con-elem-meta[open] > summary {
+  margin-bottom: 12px;
+}
+
+.con-elem-prompt label {
+  color: #6b7280;
+  font-size: 13px;
+}
+
+.con-elem-prompt textarea {
+  min-height: 245px;
+  line-height: 1.8;
+}
+</style>

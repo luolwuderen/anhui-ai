@@ -23,6 +23,6 @@ public class PilotTaskOptionVO {
         private String unit;
         private String projectType;
         private BigDecimal applyAmount;
-        private Integer maturity;
+        private Integer materialCompleteness;
     }
 }

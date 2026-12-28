@@ -32,6 +32,10 @@ export function deleteIndicator(id: number) {
   return request.delete(`/indicator/${id}`) as Promise<any>
 }
 
+export function downloadIndicatorTemplate() {
+  return request.get('/indicator/import/template', { responseType: 'blob' }) as Promise<Blob>
+}
+
 export function previewIndicatorImport(file: File) {
   const form = new FormData()
   form.append('file', file)
@@ -46,6 +50,15 @@ export function confirmIndicatorImport(rows: any[]) {
 
 export function testIndicator(id: number, data: any) {
   return request.post(`/indicator/${id}/test`, data) as Promise<any>
+}
+
+export function testIndicatorFile(id: number, file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  return request.post(`/indicator/${id}/test-file`, form, {
+    headers: { 'Content-Type': 'multipart/form-data' },
+    timeout: 180000
+  }) as Promise<any>
 }
 
 export function fetchIndicatorValues(params: { projectId?: number; indicatorId?: number }) {
@@ -66,6 +79,10 @@ export function fetchSynonymPage(params: any) {
 
 export function fetchSynonymStats() {
   return request.get('/indicator/synonyms/stats') as Promise<any>
+}
+
+export function fetchAvailableIndicatorOptions() {
+  return request.get('/indicator/synonyms/indicator-options') as Promise<any[]>
 }
 
 export function createSynonym(data: any) {

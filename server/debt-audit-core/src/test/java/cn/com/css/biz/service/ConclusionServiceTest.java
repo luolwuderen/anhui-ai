@@ -1,8 +1,10 @@
 package cn.com.css.biz.service;
 
 import cn.com.css.biz.dto.ConclusionConfigVO;
+import cn.com.css.biz.dto.ConclusionElemVO;
 import cn.com.css.biz.dto.ConclusionPreviewRequest;
 import cn.com.css.biz.dto.ConclusionPreviewVO;
+import cn.com.css.biz.entity.BizRuleConclusionElem;
 import cn.com.css.biz.entity.BizRuleConclusionItem;
 import cn.com.css.biz.entity.BizRuleProjectRule;
 import cn.com.css.biz.entity.BizRuleRiskRule;
@@ -24,6 +26,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.atLeastOnce;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 import java.util.List;
@@ -132,6 +136,56 @@ class ConclusionServiceTest {
         assertThatThrownBy(() -> service.save(config, "李晨霞"))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("风险等级");
+    }
+
+    @Test
+    @DisplayName("保存要素集合时删除本次缺失的审核项要素及其取值")
+    void shouldDeleteMissingItemsWhenSaveElems() {
+        BizRuleConclusionElem storedResult = elem(1L, "ITEM", "RESULT");
+        BizRuleConclusionElem storedHint = elem(4L, "ITEM", "HINT");
+        when(elemMapper.selectList(any())).thenReturn(List.of(storedResult, storedHint));
+        when(elemMapper.selectById(1L)).thenReturn(storedResult);
+
+        ConclusionElemVO result = new ConclusionElemVO();
+        result.setId(1L);
+        result.setScope("ITEM");
+        result.setCode("RESULT");
+        result.setName("结论状态");
+        result.setElemType("ENUM");
+        result.setStatus("EFFECTIVE");
+        result.setShowFlag(1);
+        ConclusionElemVO project = new ConclusionElemVO();
+        project.setId(7L);
+        project.setScope("PROJECT");
+        project.setCode("PRES");
+        project.setName("项目结论取值");
+        project.setElemType("ENUM");
+        project.setStatus("EFFECTIVE");
+        project.setShowFlag(1);
+
+        ConclusionConfigVO config = new ConclusionConfigVO();
+        config.setElems(List.of(result, project));
+        config.setProjectRules(List.of(
+                projectRule("PC-02", 0, "[]", 1),
+                projectRule("PC-01", 1, "[]", 99)));
+        config.setRiskRules(List.of(riskRule("HIGH", 1)));
+
+        service.save(config, "测试");
+
+        verify(itemMapper, atLeastOnce()).delete(any());
+        verify(elemMapper).deleteBatchIds(List.of(4L));
+    }
+
+    private BizRuleConclusionElem elem(Long id, String scope, String code) {
+        BizRuleConclusionElem elem = new BizRuleConclusionElem();
+        elem.setId(id);
+        elem.setScope(scope);
+        elem.setCode(code);
+        elem.setName(code);
+        elem.setElemType("TEXT");
+        elem.setStatus("EFFECTIVE");
+        elem.setShowFlag(1);
+        return elem;
     }
 
     private void stubConfig() {

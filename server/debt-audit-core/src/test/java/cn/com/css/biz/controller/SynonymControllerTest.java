@@ -22,6 +22,7 @@ import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -37,7 +38,8 @@ class SynonymControllerTest {
     void shouldReturnPageStatsAndTrial() {
         BizIndicatorSynonym group = new BizIndicatorSynonym();
         group.setIndicatorName("项目总投资");
-        when(synonymService.page(any(), any(), any())).thenReturn(PageResult.of(1, List.of(group)));
+        when(synonymService.page(any(), any(), any(), any(), any(), any()))
+                .thenReturn(PageResult.of(1, List.of(group)));
         when(synonymService.stats()).thenReturn(Map.of("total", 9L, "enabled", 8L, "words", 31L));
         SynonymTrialVO trial = new SynonymTrialVO();
         trial.setMatched(true);
@@ -45,9 +47,35 @@ class SynonymControllerTest {
         request.setText("本项目总投资 45,300 万元");
         when(synonymService.trial(request.getText())).thenReturn(trial);
 
-        assertThat(controller.page(new PageQuery(), null, null).getData().getTotal()).isEqualTo(1);
+        assertThat(controller.page(new PageQuery(), null, null, null, null, null).getData().getTotal()).isEqualTo(1);
         assertThat(controller.stats().getData().get("words")).isEqualTo(31L);
         assertThat(controller.trial(request).getData().isMatched()).isTrue();
+    }
+
+    @Test
+    @DisplayName("名称、编码、同义词独立查询参数透传给服务层")
+    void shouldPassIndependentQueryFilters() {
+        PageQuery query = new PageQuery();
+        when(synonymService.page(any(), any(), any(), any(), any(), any()))
+                .thenReturn(PageResult.of(0, List.of()));
+
+        controller.page(query, null, "项目总投资", "IMPL-003", "概算", "ENABLED");
+
+        verify(synonymService).page(query, null, "项目总投资", "IMPL-003", "概算", "ENABLED");
+    }
+
+    @Test
+    @DisplayName("未配置同义词组的指标候选接口返回服务结果")
+    void shouldReturnAvailableIndicatorOptions() {
+        cn.com.css.biz.dto.IndicatorOptionVO option = new cn.com.css.biz.dto.IndicatorOptionVO();
+        option.setId(13L);
+        option.setCode("IMPL-006");
+        option.setName("项目收入描述");
+        when(synonymService.availableIndicators()).thenReturn(List.of(option));
+
+        var result = controller.indicatorOptions().getData();
+        assertThat(result).hasSize(1);
+        assertThat(result.get(0).getId()).isEqualTo(13L);
     }
 
     @Test

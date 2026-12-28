@@ -2,11 +2,25 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
 const mocks = vi.hoisted(() => ({
-  fetchProjectArchive: vi.fn()
+  fetchProjectArchive: vi.fn(),
+  fetchProjectFinance: vi.fn(),
+  fetchDicts: vi.fn()
 }))
 
 vi.mock('@/api/project', () => ({
   fetchProjectArchive: mocks.fetchProjectArchive
+}))
+
+vi.mock('@/api/projectFinance', () => ({
+  fetchProjectFinance: mocks.fetchProjectFinance,
+  saveProjectBudget: vi.fn(),
+  deleteProjectBudget: vi.fn(),
+  saveProjectRevenue: vi.fn(),
+  deleteProjectRevenue: vi.fn()
+}))
+
+vi.mock('@/api/system', () => ({
+  fetchDicts: mocks.fetchDicts
 }))
 
 import ProjectArchiveModal from '@/components/ProjectArchiveModal.vue'
@@ -40,11 +54,18 @@ const archive = {
 beforeEach(() => {
   vi.clearAllMocks()
   mocks.fetchProjectArchive.mockResolvedValue(archive)
+  mocks.fetchProjectFinance.mockResolvedValue({ budgets: [], revenues: [] })
+  mocks.fetchDicts.mockResolvedValue({})
 })
+
+const globalDirectives = { perm: { mounted() {}, updated() {} } }
 
 describe('项目一户式弹窗', () => {
   it('按五个页签展示基本信息', async () => {
-    const wrapper = mount(ProjectArchiveModal, { props: { projectId: 1 } })
+    const wrapper = mount(ProjectArchiveModal, {
+      props: { projectId: 1 },
+      global: { directives: globalDirectives }
+    })
     await flushPromises()
 
     expect(mocks.fetchProjectArchive).toHaveBeenCalledWith(1)
@@ -61,7 +82,10 @@ describe('项目一户式弹窗', () => {
   })
 
   it('切换页签展示手续、收支与附件', async () => {
-    const wrapper = mount(ProjectArchiveModal, { props: { projectId: 1 } })
+    const wrapper = mount(ProjectArchiveModal, {
+      props: { projectId: 1 },
+      global: { directives: globalDirectives }
+    })
     await flushPromises()
 
     await wrapper.findAll('.tabs .tab')[1].trigger('click')
@@ -69,6 +93,7 @@ describe('项目一户式弹窗', () => {
     expect(wrapper.find('.yh-pane').text()).toContain('建设用地规划许可证')
 
     await wrapper.findAll('.tabs .tab')[2].trigger('click')
+    await flushPromises()
     expect(wrapper.find('.yh-pane').text()).toContain('厂房租金')
     expect(wrapper.find('.yh-pane').text()).toContain('1.26')
 

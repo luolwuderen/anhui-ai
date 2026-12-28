@@ -1,8 +1,26 @@
 <template>
   <div class="page">
-    <div class="split" style="grid-template-columns: 312px 1fr">
-      <div class="card">
-        <h3>规则分类树</h3>
+    <div ref="splitRef" class="split rule-split" :class="{ 'is-resizing': treeResizing }" :style="{ gridTemplateColumns: `${treeWidth}px minmax(0, 1fr)` }">
+      <div class="card rule-tree-card">
+        <div
+          class="tree-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整规则分类树宽度"
+          :aria-valuenow="treeWidth"
+          :aria-valuemin="TREE_WIDTH_MIN"
+          :aria-valuemax="TREE_WIDTH_MAX"
+          title="拖动调整分类树宽度"
+          tabindex="0"
+          @mousedown="startTreeResize"
+          @keydown="onTreeResizerKeydown"
+        ><span /></div>
+        <div class="rule-cat-head">
+          <h3>规则分类树</h3>
+          <a v-if="canBatchOperate" class="rule-batch-entry" @click="toggleBatchMode">
+            {{ batchMode ? '完成' : '批量操作' }}
+          </a>
+        </div>
         <div class="toolbar" style="margin-bottom: 8px">
           <input v-model="keyword" class="search" placeholder="模糊查询规则名称..." style="flex: 1; min-width: 0" @input="loadTree()" />
           <select v-model="statusFilter" class="search" style="width: 96px; flex: none; padding-left: 8px" @change="loadTree()">
@@ -10,38 +28,74 @@
             <option v-for="item in statusOptions" :key="item.code" :value="item.code">{{ item.name }}</option>
           </select>
         </div>
-        <div class="tree" style="max-height: 470px; overflow-y: auto">
-          <template v-for="group in groups" :key="group.analysisType">
-            <div class="tree-node l1 ana" @click="toggle(group.analysisType)">
-              <span>{{ collapsed[group.analysisType] ? '▶' : '▾' }} {{ analysisLabel(group.analysisType) }}</span>
-              <span class="count">{{ group.total }}</span>
+        <div class="tree rule-tree-list" :class="{ 'is-batch': batchMode }" style="max-height: 470px; overflow-y: auto">
+          <div class="tree-node tree-root-node" @click="toggleAll">
+            <span class="rule-cat-name">
+              <span class="rule-cat-arrow">{{ allExpanded ? '▾' : '▶' }}</span>
+              全部规则
+            </span>
+            <span class="count">{{ rootCount }}</span>
+          </div>
+          <template v-for="row in treeRows" :key="row.key">
+            <div
+              v-if="row.type === 'category'"
+              class="tree-node l1 ana rule-cat-node rule-tree-child"
+              :class="{ 'is-last-child': row.lastChild }"
+              :style="{
+                paddingLeft: `${22 + row.depth * 14}px`,
+                '--guide-x': `${15 + row.depth * 14}px`
+              }"
+              @click="toggleCat(row.key)"
+            >
+              <span class="rule-cat-name">
+                <span class="rule-cat-arrow">{{ row.hasChildren ? (row.expanded ? '▾' : '▶') : '' }}</span>
+                {{ row.name }}
+              </span>
+              <span class="rule-cat-tools">
+                <a
+                  v-if="row.depth === 0 && row.id != null && !treeFiltering"
+                  v-perm="'rule:delete'"
+                  class="rule-cat-del"
+                  :class="{ 'is-blocked': row.hasChildren }"
+                  :aria-label="row.hasChildren ? '分类非空，不可删除' : `删除分类 ${row.name}`"
+                  :title="row.hasChildren ? '分类下存在子分类或规则，清空后可删除' : '删除空的一级分类'"
+                  @click.stop="removeTreeCategory(row)"
+                >×</a>
+                <span class="count">{{ row.count }}</span>
+              </span>
             </div>
-            <template v-if="!collapsed[group.analysisType]">
-              <div
-                v-for="rule in group.rules"
-                :key="rule.id"
-                class="tree-node l2"
-                :class="{ sel: form.id === rule.id, 'is-off': rule.status === 'DISABLED' || rule.status === 'ARCHIVED' }"
-                :title="`${rule.code} ${rule.l2 || rule.name}`"
-                @click="selectRule(rule)"
-              >
-                <input
-                  v-perm="'rule:status'"
-                  v-model="selectedIds"
-                  class="rule-chk"
-                  type="checkbox"
-                  :value="rule.id"
-                  @click.stop
-                />
-                <span class="ind-code">{{ rule.code }}</span>
-                <span class="ind-nm">{{ rule.l2 || rule.name }}</span>
-                <span v-if="rule.status !== 'EFFECTIVE'" class="ind-st" :class="rule.status === 'DRAFT' ? 'draft' : 'off'">
-                  {{ statusLabel(rule.status) }}
-                </span>
-              </div>
-            </template>
+            <div
+              v-else
+              class="tree-node l2 rule-leaf-node rule-tree-child"
+              :class="{
+                sel: form.id === row.rule.id,
+                'is-off': row.rule.status === 'DISABLED' || row.rule.status === 'ARCHIVED',
+                'is-last-child': row.lastChild
+              }"
+              :style="{
+                paddingLeft: `${30 + row.depth * 14}px`,
+                '--guide-x': `${15 + row.depth * 14}px`
+              }"
+              :title="`${row.rule.code} ${row.rule.l2 || row.rule.name}`"
+              @click="selectRule(row.rule)"
+            >
+              <input
+                v-if="batchMode"
+                v-perm="'rule:status'"
+                v-model="selectedIds"
+                class="rule-chk"
+                type="checkbox"
+                :value="row.rule.id"
+                @click.stop
+              />
+              <span class="ind-code">{{ row.rule.code }}</span>
+              <span class="ind-nm">{{ row.rule.name }}</span>
+              <span v-if="row.rule.status !== 'EFFECTIVE'" class="ind-st" :class="row.rule.status === 'DRAFT' ? 'draft' : 'off'">
+                {{ statusLabel(row.rule.status) }}
+              </span>
+            </div>
           </template>
-          <div v-if="!groups.length" style="font-size: 12px; color: #9ca3af; padding: 10px 8px">未检索到匹配规则</div>
+          <div v-if="!treeRows.length" style="font-size: 12px; color: #9ca3af; padding: 10px 8px">未检索到匹配规则</div>
         </div>
         <div v-if="selectedIds.length" class="rule-batch-bar">
           <b>已选 {{ selectedIds.length }} 条</b>
@@ -57,11 +111,23 @@
             共 {{ stats.total }} 条 · 生效 {{ stats.effective }} / 停用 {{ stats.disabled }} / 草稿 {{ stats.draft }} / 归档 {{ stats.archived }}
           </span>
         </div>
-        <div style="display: flex; align-items: center; gap: 8px; margin-top: 8px">
-          <button v-perm="'rule:create'" class="btn primary" style="flex: 1; justify-content: center; white-space: nowrap" @click="newRule">
-            ＋ 新增规则
-          </button>
-          <a style="font-size: 12.5px; white-space: nowrap; cursor: pointer" @click="toggleAll">展开/收起</a>
+        <div class="rule-tree-actions">
+          <div v-perm="'rule:create'" class="rule-add-wrap">
+            <button class="btn primary rule-add-trigger" @click="addMenuOpen = !addMenuOpen">
+              ＋ 新增规则
+              <span class="rule-add-caret">▾</span>
+            </button>
+            <template v-if="addMenuOpen">
+              <div class="rule-add-mask" @click="addMenuOpen = false"></div>
+              <div class="rule-add-menu">
+                <a @click="chooseAddRule">新增具体规则</a>
+                <a @click="chooseAddCategory">新增分类（支持多级）</a>
+              </div>
+            </template>
+          </div>
+        </div>
+        <div class="rule-tree-expand">
+          <a @click="toggleAll">展开/收起</a>
         </div>
       </div>
 
@@ -72,7 +138,15 @@
             　{{ form.id ? `${form.name}（${form.code}）` : creating ? '新建规则' : '—' }}
           </span>
           <span v-if="form.id" class="ind-log-inline">
-            <span>最近更新 {{ formatTime(form.updateTime) }}　<span class="who">by {{ form.updatedBy || '—' }}</span></span>
+            <a
+              v-if="canViewHistory"
+              class="ind-log-link"
+              title="查看变更详情"
+              @click="openHistory"
+            >
+              最近更新 {{ formatTime(form.updateTime) }}　<span class="who">by {{ form.updatedBy || '—' }}</span>
+            </a>
+            <span v-else>最近更新 {{ formatTime(form.updateTime) }}　<span class="who">by {{ form.updatedBy || '—' }}</span></span>
           </span>
         </h3>
         <div class="ind-ops">
@@ -82,8 +156,6 @@
             <button v-perm="'rule:status'" class="btn ghost small" :disabled="!form.id" @click="toggleStatus">
               {{ form.status === 'EFFECTIVE' ? '停用' : '启用' }}
             </button>
-            <button v-perm="'rule:history'" class="btn ghost small" :disabled="!form.id" @click="openHistory">查看修改记录</button>
-            <button v-perm="'rule:case'" class="btn ghost small" :disabled="!form.id" @click="openCases">规则用例</button>
             <button class="btn ghost small" @click="resetForm">重置</button>
             <button v-perm="'rule:delete'" class="btn danger small" :disabled="!form.id" @click="deleteState.show = true">删除</button>
             <button v-perm="form.id ? 'rule:update' : 'rule:create'" class="btn primary small" :disabled="saving" @click="save">
@@ -92,17 +164,17 @@
           </span>
         </div>
 
-        <div class="form-grid" style="grid-template-columns: repeat(4, minmax(0, 1fr))">
+        <div class="form-grid rule-base-grid">
           <div class="field">
             <label>规则名称 <em>*</em></label>
             <input v-model="form.name" />
           </div>
           <div class="field">
-            <label>规则唯一编号 <em>*</em></label>
+            <label>规则编码 <em>*</em></label>
             <input v-model="form.code" :readonly="!!form.id" :style="form.id ? 'background:#F0F1F3;color:#6B7280;cursor:not-allowed' : ''" />
           </div>
           <div class="field">
-            <label>规则类型 <em>*</em></label>
+            <label>规则实现方式 <em>*</em></label>
             <select v-model="form.ruleType">
               <option value="">未选择</option>
               <option v-for="item in typeOptions" :key="item.code" :value="item.code">{{ item.name }}</option>
@@ -114,61 +186,17 @@
               <option v-for="item in statusOptions" :key="item.code" :value="item.code">{{ item.name }}</option>
             </select>
           </div>
-          <div class="field">
-            <label>分析类型 <em>*</em></label>
-            <select v-model="form.analysisType">
-              <option v-for="item in analysisOptions" :key="item.code" :value="item.code">{{ item.name }}</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>一级条目</label>
-            <input v-model="form.l1" placeholder="如 项目一致性" />
-          </div>
-          <div class="field">
-            <label>二级条目 / 审核要点</label>
-            <input v-model="form.l2" />
-          </div>
-          <div class="field">
-            <label>责任人</label>
-            <input v-model="form.owner" />
-          </div>
-          <div class="field">
-            <label>项目类型</label>
-            <select v-model="form.projectType">
-              <option value="">全部项目</option>
-              <option v-for="item in projectTypeOptions" :key="item.code" :value="item.code">{{ item.name }}</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>资金投向领域</label>
-            <select v-model="form.fundField">
-              <option value="">全部领域</option>
-              <option v-for="item in fundFieldOptions" :key="item.code" :value="item.code">{{ item.name }}</option>
-            </select>
-          </div>
-          <div class="field">
-            <label>批次版本</label>
-            <input v-model="form.batchVer" placeholder="如 2026-B3" />
-          </div>
-          <div class="field">
-            <label>当前版本</label>
-            <input :value="form.versionNo || 'V1.0'" readonly style="background: #f7f8fa; color: #6b7280" />
-          </div>
-          <div class="field" style="grid-column: span 2">
+          <div class="field rule-key-field">
             <label>是否关键项</label>
-            <label class="rule-checkline">
+            <label class="rule-key-box">
               <input v-model="form.isKey" type="checkbox" :true-value="1" :false-value="0" />
-              <span>标记为关键项（参与风险等级判定）</span>
+              <span>标记为关键项</span>
             </label>
           </div>
         </div>
-        <div class="field">
+        <div class="field rule-desc-field">
           <label>规则描述</label>
-          <textarea v-model="form.description" rows="2" />
-        </div>
-        <div class="field">
-          <label>评审内容</label>
-          <textarea v-model="form.content" rows="2" placeholder="具体审核问题 / 要求" />
+          <textarea v-model="form.description" rows="3" />
         </div>
 
         <div class="er-sec">
@@ -202,14 +230,14 @@
               <option v-for="item in varDocOptions" :key="item.code" :value="item.code">{{ item.name }}</option>
             </select>
             <button class="btn ghost small" @click="insertVar">插入指标变量</button>
-            <span class="rule-hint">变量格式：指标编码@文档编码，如 IMPL-A04@SFA</span>
+            <span class="rule-hint">变量格式：指标编码@文档编码，如 IMPL-003@SFA</span>
           </div>
           <textarea
             ref="exprRef"
             v-model="form.expression"
             class="ex-ta"
             rows="4"
-            placeholder="例：SIMILAR(IMPL-A04@SFA, IMPL-A04@CPB, 0) AND EQ(IMPL-A01@SFA, UNIT-D01@UNIT)"
+            placeholder="例：SIMILAR(IMPL-003@SFA, IMPL-003@CPB, 0) AND EQ(IMPL-000@SFA, UNIT-000@UNIT)"
             @input="testResult = null"
           />
           <div class="rule-test-bar">
@@ -378,6 +406,43 @@
       </div>
     </div>
 
+    <!-- 新增规则分类（支持多级） -->
+    <div v-if="categoryState.show" class="modal-mask" @click.self="closeCategoryDialog">
+      <div class="modal rule-cat-modal" style="width: 480px">
+        <div class="modal-head">
+          新增规则分类
+          <span class="x" @click="closeCategoryDialog">✕</span>
+        </div>
+        <div class="modal-body">
+          <div class="field">
+            <label>分类名称 <em>*</em></label>
+            <input
+              v-model="categoryState.name"
+              maxlength="100"
+              placeholder="请输入分类名称"
+              @keyup.enter="saveCategory"
+            />
+          </div>
+          <div class="field" style="margin-bottom: 0">
+            <label>上级分类</label>
+            <select v-model="categoryState.parentId">
+              <option :value="0">一级分类（不选上级）</option>
+              <option v-for="item in categorySelectOptions" :key="item.id" :value="item.id">
+                {{ item.label }}
+              </option>
+            </select>
+          </div>
+          <div class="rule-cat-hint">选择已有分类作为上级，可创建二级、三级等多级分类。</div>
+        </div>
+        <div class="modal-foot">
+          <button class="btn ghost" @click="closeCategoryDialog">取消</button>
+          <button class="btn primary" :disabled="categoryState.saving" @click="saveCategory">
+            {{ categoryState.saving ? '保存中…' : '保存分类' }}
+          </button>
+        </div>
+      </div>
+    </div>
+
     <!-- 样例数据 -->
     <div v-if="sampleState.show" class="modal-mask" @click.self="sampleState.show = false">
       <div class="modal" style="width: 680px">
@@ -517,7 +582,7 @@
           </div>
           <div class="field">
             <label>指标样例 JSON</label>
-            <textarea v-model="caseEditState.inputJson" rows="5" placeholder='{"IMPL-A04@SFA":"45300","IMPL-A04@CPB":"45300"}' />
+            <textarea v-model="caseEditState.inputJson" rows="5" placeholder='{"IMPL-003@SFA":"45300","IMPL-003@CPB":"45300"}' />
           </div>
           <div class="field">
             <label>期望依据</label>
@@ -633,14 +698,16 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   batchDeleteRules,
   batchUpdateRuleStatus,
   createRule,
   createRuleCase,
+  createRuleCategory,
   deleteRule,
   deleteRuleCase,
+  deleteRuleCategory,
   fetchRuleCases,
   fetchRuleDetail,
   fetchRuleHistory,
@@ -658,13 +725,111 @@ import { fetchIndicatorOptions } from '@/api/indicator'
 import { fetchDicts } from '@/api/system'
 import { dictItems, type DictItem, type DictMap } from '@/utils/dict'
 import { toast } from '@/utils/feedback'
+import { useUserStore } from '@/stores/user'
+
+const userStore = useUserStore()
+const canViewHistory = computed(() => userStore.perms.includes('rule:history'))
+const canBatchOperate = computed(() =>
+  userStore.perms.some((perm) => ['rule:status', 'rule:delete'].includes(perm))
+)
+
+const TREE_WIDTH_STORAGE_KEY = 'rule-definition.tree-width'
+const TREE_WIDTH_DEFAULT = 312
+const TREE_WIDTH_MIN = 260
+const TREE_WIDTH_MAX = 560
+const CONFIG_PANEL_MIN_WIDTH = 420
+const splitRef = ref<HTMLElement | null>(null)
+
+function getMaxTreeWidth() {
+  const containerWidth = splitRef.value?.clientWidth || 0
+  if (!containerWidth) return TREE_WIDTH_MAX
+  return Math.max(
+    TREE_WIDTH_MIN,
+    Math.min(TREE_WIDTH_MAX, containerWidth - 12 - CONFIG_PANEL_MIN_WIDTH)
+  )
+}
+
+function clampTreeWidth(width: number) {
+  const safeWidth = Number.isFinite(width) ? Math.round(width) : TREE_WIDTH_DEFAULT
+  return Math.min(getMaxTreeWidth(), Math.max(TREE_WIDTH_MIN, safeWidth))
+}
+
+function readStoredTreeWidth() {
+  try {
+    const raw = window.localStorage.getItem(TREE_WIDTH_STORAGE_KEY)
+    if (raw !== null) {
+      const stored = Number(raw)
+      if (Number.isFinite(stored)) return clampTreeWidth(stored)
+    }
+  } catch {
+    // 本地存储不可用时使用默认宽度
+  }
+  return TREE_WIDTH_DEFAULT
+}
+
+const treeWidth = ref(readStoredTreeWidth())
+const treeResizing = ref(false)
+let treeDragState: { startX: number; startWidth: number } | null = null
+
+function persistTreeWidth() {
+  try {
+    window.localStorage.setItem(TREE_WIDTH_STORAGE_KEY, String(treeWidth.value))
+  } catch {
+    // 宽度偏好仅在当前会话生效
+  }
+}
+
+function onTreeResizeMove(event: MouseEvent) {
+  if (!treeDragState) return
+  treeWidth.value = clampTreeWidth(treeDragState.startWidth + event.clientX - treeDragState.startX)
+}
+
+function stopTreeResize() {
+  if (!treeResizing.value) return
+  treeResizing.value = false
+  treeDragState = null
+  window.document.body.classList.remove('rule-tree-resizing')
+  window.removeEventListener('mousemove', onTreeResizeMove)
+  window.removeEventListener('mouseup', stopTreeResize)
+  persistTreeWidth()
+}
+
+function startTreeResize(event: MouseEvent) {
+  event.preventDefault()
+  treeDragState = { startX: event.clientX, startWidth: treeWidth.value }
+  treeResizing.value = true
+  window.document.body.classList.add('rule-tree-resizing')
+  window.addEventListener('mousemove', onTreeResizeMove)
+  window.addEventListener('mouseup', stopTreeResize)
+}
+
+function onTreeResizerKeydown(event: KeyboardEvent) {
+  let nextWidth: number | null = null
+  if (event.key === 'ArrowLeft') nextWidth = treeWidth.value - 16
+  if (event.key === 'ArrowRight') nextWidth = treeWidth.value + 16
+  if (event.key === 'Home') nextWidth = TREE_WIDTH_MIN
+  if (event.key === 'End') nextWidth = getMaxTreeWidth()
+  if (nextWidth === null) return
+  event.preventDefault()
+  treeWidth.value = clampTreeWidth(nextWidth)
+  persistTreeWidth()
+}
 
 const dicts = ref<DictMap>({})
 const groups = ref<any[]>([])
+const categories = ref<any[]>([])
 const stats = reactive({ total: 0, effective: 0, disabled: 0, draft: 0, archived: 0 })
 const keyword = ref('')
 const statusFilter = ref('')
 const collapsed = reactive<Record<string, boolean>>({})
+const batchMode = ref(false)
+const addMenuOpen = ref(false)
+const categoryState = reactive({
+  show: false,
+  saving: false,
+  parentId: 0 as number,
+  name: ''
+})
 const indicatorOptions = ref<any[]>([])
 const creating = ref(false)
 const saving = ref(false)
@@ -705,13 +870,10 @@ const ocrEdit = reactive({ show: false, item: ocrItem() })
 
 const typeOptions = computed<DictItem[]>(() => dictItems(dicts.value, 'rule_type'))
 const statusOptions = computed<DictItem[]>(() => dictItems(dicts.value, 'rule_status'))
-const analysisOptions = computed<DictItem[]>(() => dictItems(dicts.value, 'rule_analysis_type'))
 const caseTypeOptions = computed<DictItem[]>(() => dictItems(dicts.value, 'rule_case_type'))
 const sealTypeOptions = computed<DictItem[]>(() => dictItems(dicts.value, 'rule_seal_type'))
 const sealDocOptions = computed<DictItem[]>(() => dictItems(dicts.value, 'rule_seal_doc'))
 const varDocOptions = computed<DictItem[]>(() => dictItems(dicts.value, 'rule_var_doc'))
-const projectTypeOptions = computed<DictItem[]>(() => dictItems(dicts.value, 'project_type'))
-const fundFieldOptions = computed<DictItem[]>(() => dictItems(dicts.value, 'fund_field'))
 const conclusionOptions = computed<DictItem[]>(() => dictItems(dicts.value, 'rule_conclusion'))
 
 const operators = [
@@ -743,6 +905,12 @@ const quickFields = computed(() =>
 const testStateText = computed(() => (testResult.value ? `已测试 · ${conclusionLabel(testResult.value.conclusion)}` : '未测试'))
 const testStateClass = computed(() => (testResult.value ? (testResult.value.conclusion === 'PASS' ? 'ok' : 'warn') : ''))
 
+onBeforeUnmount(() => {
+  window.removeEventListener('mousemove', onTreeResizeMove)
+  window.removeEventListener('mouseup', stopTreeResize)
+  window.document.body.classList.remove('rule-tree-resizing')
+})
+
 onMounted(async () => {
   await Promise.all([loadDicts(), loadIndicators(), loadTree(true)])
 })
@@ -752,13 +920,10 @@ async function loadDicts() {
     dicts.value = await fetchDicts([
       'rule_type',
       'rule_status',
-      'rule_analysis_type',
       'rule_case_type',
       'rule_seal_type',
       'rule_seal_doc',
       'rule_var_doc',
-      'project_type',
-      'fund_field',
       'rule_conclusion'
     ])
   } catch {
@@ -774,12 +939,166 @@ async function loadIndicators() {
   }
 }
 
+const allTreeRules = computed<any[]>(() =>
+  groups.value.flatMap((group: any) => group.rules || [])
+)
+
+const categoryMap = computed(() => {
+  const map = new Map<number, any>()
+  categories.value.forEach((item) => map.set(item.id, item))
+  return map
+})
+
+const categoryChildrenMap = computed(() => {
+  const map = new Map<number, any[]>()
+  categories.value.forEach((item) => {
+    const parentId = Number(item.parentId || 0)
+    if (!map.has(parentId)) {
+      map.set(parentId, [])
+    }
+    map.get(parentId)!.push(item)
+  })
+  map.forEach((list) => list.sort((a, b) => (a.sortNo || 0) - (b.sortNo || 0) || a.id - b.id))
+  return map
+})
+
+const rulesByCategory = computed(() => {
+  const map = new Map<number | null, any[]>()
+  allTreeRules.value.forEach((rule) => {
+    const key = rule.categoryId ?? null
+    if (!map.has(key)) {
+      map.set(key, [])
+    }
+    map.get(key)!.push(rule)
+  })
+  map.forEach((list) => list.sort((a, b) => String(a.code).localeCompare(String(b.code))))
+  return map
+})
+
+const categoryDepthRows = computed(() => {
+  const rows: any[] = []
+  const walk = (category: any, depth: number) => {
+    rows.push({ ...category, depth })
+    ;(categoryChildrenMap.value.get(category.id) || []).forEach((child) => walk(child, depth + 1))
+  }
+  ;(categoryChildrenMap.value.get(0) || []).forEach((root) => walk(root, 0))
+  return rows
+})
+
+const categorySelectOptions = computed(() =>
+  categoryDepthRows.value.map((item) => ({
+    id: item.id,
+    label: `${'　'.repeat(item.depth)}${item.name}`
+  }))
+)
+
+const visibleCategoryCounts = computed(() => {
+  const counts = new Map<number, number>()
+  allTreeRules.value.forEach((rule) => {
+    let currentId = rule.categoryId ? Number(rule.categoryId) : null
+    const guard = new Set<number>()
+    while (currentId && categoryMap.value.has(currentId) && !guard.has(currentId)) {
+      guard.add(currentId)
+      counts.set(currentId, (counts.get(currentId) || 0) + 1)
+      currentId = Number(categoryMap.value.get(currentId)?.parentId || 0) || null
+    }
+  })
+  return counts
+})
+
+const treeFiltering = computed(() => Boolean(keyword.value.trim() || statusFilter.value))
+
+const allCategoryKeys = computed(() => {
+  const keys = categoryDepthRows.value.map((item) => `cat-${item.id}`)
+  if ((rulesByCategory.value.get(null) || []).length) {
+    keys.push('cat-uncategorized')
+  }
+  return keys
+})
+
+const allExpanded = computed(() => {
+  const keys = allCategoryKeys.value
+  return keys.length > 0 && keys.every((key) => !collapsed[key])
+})
+
+const rootCount = computed(() =>
+  treeFiltering.value ? allTreeRules.value.length : stats.total
+)
+
+const treeRows = computed(() => {
+  const rows: any[] = []
+  const filtering = treeFiltering.value
+
+  const walkCategory = (category: any, depth: number) => {
+    const count = visibleCategoryCounts.value.get(category.id) || 0
+    if (filtering && count === 0) {
+      return
+    }
+    const key = `cat-${category.id}`
+    const children = categoryChildrenMap.value.get(category.id) || []
+    const rules = rulesByCategory.value.get(category.id) || []
+    const hasChildren = children.length > 0 || rules.length > 0
+    rows.push({
+      type: 'category',
+      key,
+      id: category.id,
+      name: category.name,
+      depth,
+      count,
+      hasChildren,
+      expanded: !collapsed[key]
+    })
+    if (!collapsed[key]) {
+      children.forEach((child) => walkCategory(child, depth + 1))
+      rules.forEach((rule) => {
+        rows.push({ type: 'rule', key: `rule-${rule.id}`, rule, depth: depth + 1 })
+      })
+    }
+  }
+
+  ;(categoryChildrenMap.value.get(0) || []).forEach((root) => walkCategory(root, 0))
+
+  const uncategorized = rulesByCategory.value.get(null) || []
+  if (uncategorized.length > 0) {
+    const key = 'cat-uncategorized'
+    rows.push({
+      type: 'category',
+      key,
+      id: null,
+      name: '未分类',
+      depth: 0,
+      count: uncategorized.length,
+      hasChildren: uncategorized.length > 0,
+      expanded: !collapsed[key]
+    })
+    if (!collapsed[key]) {
+      uncategorized.forEach((rule) => {
+        rows.push({ type: 'rule', key: `rule-${rule.id}`, rule, depth: 1 })
+      })
+    }
+  }
+
+  for (let index = 0; index < rows.length; index += 1) {
+    let lastChild = true
+    for (let next = index + 1; next < rows.length; next += 1) {
+      if (rows[next].depth <= rows[index].depth) {
+        lastChild = rows[next].depth < rows[index].depth
+        break
+      }
+    }
+    rows[index].lastChild = lastChild
+  }
+
+  return rows
+})
+
 async function loadTree(autoSelect = false) {
   const tree = await fetchRuleTree({
     keyword: keyword.value.trim() || undefined,
     status: statusFilter.value || undefined
   })
   groups.value = tree.groups || []
+  categories.value = tree.categories || []
   stats.total = tree.total || 0
   stats.effective = tree.effective || 0
   stats.disabled = tree.disabled || 0
@@ -793,15 +1112,86 @@ async function loadTree(autoSelect = false) {
   }
 }
 
-function toggle(key: string) {
+function toggleCat(key: string) {
   collapsed[key] = !collapsed[key]
 }
 
 function toggleAll() {
-  const anyOpen = groups.value.some((group) => !collapsed[group.analysisType] && group.rules?.length)
-  groups.value.forEach((group) => {
-    collapsed[group.analysisType] = anyOpen
+  const keys = allCategoryKeys.value
+  const anyOpen = keys.some((key) => !collapsed[key])
+  keys.forEach((key) => {
+    collapsed[key] = anyOpen
   })
+}
+
+function chooseAddRule() {
+  addMenuOpen.value = false
+  newRule()
+}
+
+function chooseAddCategory() {
+  addMenuOpen.value = false
+  openCategoryCreate()
+}
+
+function openCategoryCreate(parentId = 0) {
+  categoryState.parentId = Number(parentId || 0)
+  categoryState.name = ''
+  categoryState.saving = false
+  categoryState.show = true
+}
+
+function closeCategoryDialog() {
+  if (categoryState.saving) {
+    return
+  }
+  categoryState.show = false
+}
+
+async function saveCategory() {
+  const name = categoryState.name.trim()
+  if (!name) {
+    toast('请填写分类名称', 'warn')
+    return
+  }
+  const payload = {
+    parentId: Number(categoryState.parentId || 0),
+    name
+  }
+  categoryState.saving = true
+  try {
+    const created = await createRuleCategory(payload)
+    toast('规则分类已新增')
+    categoryState.show = false
+    await loadTree()
+    if (payload.parentId > 0) {
+      collapsed[`cat-${payload.parentId}`] = false
+    }
+    if (created?.id != null) {
+      collapsed[`cat-${created.id}`] = false
+    }
+  } finally {
+    categoryState.saving = false
+  }
+}
+
+async function removeTreeCategory(item: any) {
+  if (item.hasChildren) {
+    toast('该分类下存在子分类或规则，请先清空或调整归属后再删除', 'warn')
+    return
+  }
+  await removeCategory(item)
+}
+
+async function removeCategory(item: any) {
+  try {
+    await ElMessageBox.confirm(`确认删除分类「${item.name}」？存在子分类或规则时无法删除。`, '删除规则分类')
+  } catch {
+    return
+  }
+  await deleteRuleCategory(item.id)
+  await loadTree()
+  toast('规则分类已删除')
 }
 
 async function selectRule(rule: any) {
@@ -840,7 +1230,8 @@ function blankForm() {
     id: null,
     code: '',
     name: '',
-    analysisType: 'CONSISTENCY',
+    analysisType: 'COMPLETENESS',
+    categoryId: null as number | null,
     ruleType: '',
     l1: '',
     l2: '',
@@ -871,8 +1262,12 @@ function blankForm() {
 
 function newRule() {
   creating.value = true
+  const currentCategoryId = form.categoryId
+  const currentAnalysisType = form.analysisType
   Object.assign(form, blankForm())
   form.code = nextCode()
+  form.categoryId = currentCategoryId
+  form.analysisType = currentAnalysisType || form.analysisType
   form.status = 'DRAFT'
   sampleRows.splice(0, sampleRows.length)
   testResult.value = null
@@ -915,11 +1310,11 @@ async function save() {
     return
   }
   if (!form.code?.trim()) {
-    toast('请填写规则唯一编号', 'err')
+    toast('请填写规则编码', 'err')
     return
   }
   if (!form.ruleType) {
-    toast('请选择规则类型', 'err')
+    toast('请选择规则实现方式', 'err')
     return
   }
   if (form.ruleType === 'CODE' && !form.expression?.trim()) {
@@ -957,6 +1352,7 @@ function buildPayload(sampleData: Record<string, any>) {
     code: form.code.trim(),
     name: form.name.trim(),
     analysisType: form.analysisType,
+    categoryId: form.categoryId || null,
     ruleType: form.ruleType,
     l1: form.l1,
     l2: form.l2,
@@ -1010,6 +1406,13 @@ async function removeRule() {
 
 // ============ 批量操作 ============
 const selectedIds = ref<number[]>([])
+
+function toggleBatchMode() {
+  batchMode.value = !batchMode.value
+  if (!batchMode.value) {
+    selectedIds.value = []
+  }
+}
 
 async function batchStatus(status: 'EFFECTIVE' | 'DISABLED') {
   if (!selectedIds.value.length) {
@@ -1346,10 +1749,6 @@ function saveOcrItem() {
 }
 
 // ============ 展示辅助 ============
-function analysisLabel(code?: string) {
-  return analysisOptions.value.find((item) => item.code === code)?.name || code || '未分类'
-}
-
 function statusLabel(code?: string) {
   return statusOptions.value.find((item) => item.code === code)?.name || code || '草稿'
 }
@@ -1393,6 +1792,283 @@ function formatTime(value?: string) {
 </script>
 
 <style scoped>
+.rule-tree-card {
+  position: relative;
+  min-width: 0;
+}
+
+.tree-resizer {
+  position: absolute;
+  top: 0;
+  right: -7px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 100%;
+  cursor: col-resize;
+}
+
+.tree-resizer span {
+  width: 3px;
+  height: 52px;
+  border-radius: 3px;
+  background: transparent;
+  transition: background-color 0.15s ease;
+  pointer-events: none;
+}
+
+.tree-resizer:hover span,
+.tree-resizer:focus-visible span,
+.rule-split.is-resizing .tree-resizer span {
+  background: #8abce8;
+}
+
+.tree-resizer:focus-visible {
+  outline: none;
+}
+
+.rule-split.is-resizing {
+  user-select: none;
+}
+
+.ind-log-link {
+  color: #2563eb;
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.ind-log-link:hover {
+  text-decoration: underline;
+}
+.rule-cat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.rule-cat-head h3 {
+  margin: 0;
+}
+
+.rule-batch-entry {
+  flex: none;
+  font-size: 13px;
+  color: #1677b8;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rule-tree-list .tree-root-node {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 12px 9px 8px;
+  margin-bottom: 4px;
+  border-radius: 9px;
+  background: #f1f7fb;
+  color: #0c447c;
+  font-size: 14px;
+  font-weight: 600;
+  user-select: none;
+}
+
+.rule-tree-list .tree-root-node::after {
+  content: '';
+  position: absolute;
+  left: 15px;
+  top: 50%;
+  bottom: -4px;
+  border-left: 1px solid #dbe4ee;
+  pointer-events: none;
+}
+
+.rule-tree-list .tree-root-node .count {
+  font-size: 13px;
+  font-weight: 400;
+  color: #6b7280;
+}
+
+.rule-tree-list .rule-cat-node.ana {
+  background-color: transparent;
+  font-size: 14px;
+}
+
+.rule-tree-list .tree-node:hover {
+  background-color: #eef5fb;
+}
+
+.rule-tree-child {
+  position: relative;
+  background-image: linear-gradient(#dbe4ee, #dbe4ee);
+  background-repeat: no-repeat;
+  background-size: 1px 100%;
+  background-position: var(--guide-x) 0;
+}
+
+.rule-tree-child.is-last-child {
+  background-size: 1px 50%;
+}
+
+.rule-tree-child::after {
+  content: '';
+  position: absolute;
+  left: var(--guide-x);
+  top: 50%;
+  width: 13px;
+  border-top: 1px solid #dbe4ee;
+  pointer-events: none;
+}
+
+.rule-tree-list.is-batch .rule-tree-child {
+  background-image: none;
+}
+
+.rule-tree-list.is-batch .rule-tree-child::after {
+  display: none;
+}
+
+.rule-tree-list .rule-leaf-node {
+  padding-top: 9px;
+  padding-bottom: 9px;
+}
+
+.rule-tree-list .ind-code {
+  min-width: 68px;
+  margin-right: 10px;
+  font-size: 12px;
+  color: #5f9fcb;
+  opacity: 1;
+}
+
+.rule-tree-list .tree-node.sel .ind-nm {
+  color: #1677b8;
+  font-weight: 500;
+}
+
+.rule-base-grid .field {
+  margin-bottom: 18px;
+}
+
+.rule-key-box {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 12px;
+  border: 1px solid #d1d5db;
+  border-radius: 8px;
+  background: #fff;
+  color: #1f2937;
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.rule-key-box input[type='checkbox'] {
+  width: 16px;
+  height: 16px;
+  accent-color: #a32c2d;
+}
+
+.rule-desc-field textarea {
+  min-height: 82px;
+  line-height: 1.7;
+}
+
+.rule-cat-name {
+  display: inline-flex;
+  align-items: center;
+  min-width: 0;
+}
+
+.rule-cat-arrow {
+  display: inline-block;
+  width: 14px;
+  flex: none;
+  color: #8a94a6;
+  font-size: 10px;
+}
+
+.rule-tree-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.rule-tree-actions .rule-add-wrap {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+}
+
+.rule-add-trigger {
+  width: 100%;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.rule-add-caret {
+  margin-left: 4px;
+  font-size: 10px;
+}
+
+.rule-add-mask {
+  position: fixed;
+  inset: 0;
+  z-index: 30;
+  background: transparent;
+}
+
+.rule-add-menu {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: calc(100% + 6px);
+  z-index: 31;
+  padding: 4px;
+  background: #fff;
+  border: 1px solid #e5e9f0;
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+
+.rule-add-menu a {
+  display: block;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.rule-add-menu a:hover {
+  background: #f1f6fc;
+  color: #155a9e;
+}
+
+.rule-cat-hint {
+  margin-top: 8px;
+  font-size: 12px;
+  color: #8a94a6;
+}
+
+.rule-tree-expand {
+  margin-top: 8px;
+  font-size: 12.5px;
+  text-align: right;
+}
+
+.rule-tree-expand a {
+  cursor: pointer;
+}
+
 .rule-chk {
   margin-right: 6px;
   flex: none;
@@ -1420,5 +2096,71 @@ function formatTime(value?: string) {
 .rule-batch-bar a {
   font-size: 12px;
   cursor: pointer;
+}
+
+.rule-cat-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.rule-cat-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+  color: #d92d20;
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.rule-cat-node:hover .rule-cat-del,
+.rule-cat-node:focus-within .rule-cat-del,
+.rule-cat-del:focus-visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.rule-cat-del:hover {
+  color: #b42318;
+  background: rgba(217, 45, 32, 0.1);
+}
+
+.rule-cat-del.is-blocked {
+  color: #d92d20;
+}
+
+.rule-cat-del.is-blocked:hover {
+  color: #b42318;
+}
+
+@media (hover: none) {
+  .rule-cat-del {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+@media (max-width: 900px) {
+  .tree-resizer {
+    display: none;
+  }
+}
+</style>
+
+<style>
+body.rule-tree-resizing,
+body.rule-tree-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
 }
 </style>

@@ -17,8 +17,16 @@ const mocks = vi.hoisted(() => ({
   debugWorkflowNode: vi.fn(),
   debugWorkflowRun: vi.fn(),
   resumeWorkflowDebug: vi.fn(),
+  bindWorkflowDifyApp: vi.fn(),
   fetchDicts: vi.fn(),
-  toast: vi.fn()
+  fetchParams: vi.fn(),
+  updateParam: vi.fn(),
+  fetchKbLibs: vi.fn(),
+  searchKb: vi.fn(),
+  fetchAiServices: vi.fn(),
+  toast: vi.fn(),
+  routerPush: vi.fn(),
+  routeQuery: {} as Record<string, string>
 }))
 
 vi.mock('@/api/workflow', () => ({
@@ -36,12 +44,27 @@ vi.mock('@/api/workflow', () => ({
   cancelWorkflowRun: mocks.cancelWorkflowRun,
   debugWorkflowNode: mocks.debugWorkflowNode,
   debugWorkflowRun: mocks.debugWorkflowRun,
-  resumeWorkflowDebug: mocks.resumeWorkflowDebug
+  resumeWorkflowDebug: mocks.resumeWorkflowDebug,
+  bindWorkflowDifyApp: mocks.bindWorkflowDifyApp
+}))
+
+vi.mock('vue-router', () => ({
+  useRouter: () => ({ push: mocks.routerPush }),
+  useRoute: () => ({ query: mocks.routeQuery })
 }))
 
 vi.mock('@/api/system', () => ({
-  fetchDicts: mocks.fetchDicts
+  fetchDicts: mocks.fetchDicts,
+  fetchParams: mocks.fetchParams,
+  updateParam: mocks.updateParam
 }))
+
+vi.mock('@/api/kb', () => ({
+  fetchKbLibs: mocks.fetchKbLibs,
+  searchKb: mocks.searchKb
+}))
+
+vi.mock('@/api/ai', () => ({ fetchAiServices: mocks.fetchAiServices }))
 
 vi.mock('@/utils/feedback', () => ({ toast: mocks.toast }))
 
@@ -87,6 +110,8 @@ const items = [
     version: 'V3.2',
     nodeCount: 11,
     edgeCount: 12,
+    engineType: 'DIFY',
+    difyAppId: 'app-1',
     updatedBy: '系统管理员',
     updateTime: '2026-12-12T16:52:00'
   },
@@ -96,6 +121,7 @@ const items = [
     description: '并行分支同时调度 AI 抽查与规则复核',
     status: 'DRAFT',
     version: 'V0.9',
+    engineType: 'LOCAL',
     nodeCount: 2,
     edgeCount: 1,
     updatedBy: '系统管理员',
@@ -224,9 +250,17 @@ function mountDesign() {
   })
 }
 
+async function mountLocalWorkflowDetail() {
+  mocks.routeQuery.workflowId = '2'
+  const wrapper = mountDesign()
+  await flushPromises()
+  return wrapper
+}
+
 describe('工作流编排页面', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    mocks.routeQuery = {}
     mocks.fetchDicts.mockResolvedValue(dictMap)
     mocks.fetchWorkflows.mockResolvedValue(items)
     mocks.fetchWorkflow.mockResolvedValue(detail)
@@ -236,29 +270,76 @@ describe('工作流编排页面', () => {
     mocks.debugWorkflowRun.mockResolvedValue(pausedRun)
     mocks.resumeWorkflowDebug.mockResolvedValue(finishedRun)
     mocks.debugWorkflowNode.mockResolvedValue(nodeDebugResult)
+    mocks.bindWorkflowDifyApp.mockResolvedValue({
+      workflowId: 3,
+      engineType: 'DIFY',
+      appId: 'app-3',
+      embedUrl: '/dify/app/app-3/workflow',
+      ready: true
+    })
+    mocks.fetchKbLibs.mockResolvedValue([])
+    mocks.fetchAiServices.mockResolvedValue([])
+    mocks.fetchParams.mockResolvedValue([])
+    mocks.updateParam.mockResolvedValue({})
   })
 
-  it('列表展示统计、状态字典与流程信息', async () => {
+  it('列表只展示 Dify 流程并屏蔽本地创建、本地行和绑定入口', async () => {
     const wrapper = mountDesign()
     await flushPromises()
 
-    expect(wrapper.find('.wf-stat .sv').text()).toContain('2')
+    expect(wrapper.find('.wf-stat .sv').text()).toContain('1')
     expect(wrapper.text()).toContain('流程总数')
     expect(wrapper.text()).toContain('标准审核流程')
-    expect(wrapper.text()).toContain('复核抽查并行流程')
+    expect(wrapper.text()).not.toContain('复核抽查并行流程')
+    expect(wrapper.text()).not.toContain('新建本地流程')
+    expect(wrapper.text()).not.toContain('绑定 Dify')
+    expect(wrapper.text()).not.toContain('Dify 中心')
+    expect(wrapper.text()).not.toContain('Dify 引擎')
+    expect(wrapper.findAll('a').some((a) => a.text() === '查看')).toBe(true)
     expect(wrapper.text()).toContain('已启用')
-    expect(wrapper.text()).toContain('草稿')
     expect(wrapper.text()).toContain('最近运行')
     expect(wrapper.text()).toContain('更新时间')
   })
 
-  it('进入流程详情后加载画布与运行记录', async () => {
+  it('DIFY 流程点击名称或查看进入流程详情画布', async () => {
+    mocks.fetchWorkflows.mockResolvedValueOnce([
+      { ...items[0], engineType: 'DIFY', difyAppId: 'app-1' }
+    ])
     const wrapper = mountDesign()
     await flushPromises()
 
-    const names = wrapper.findAll('.wf-name')
-    await names[1].trigger('click')
+    expect(wrapper.find('.engine-tag.dify').exists()).toBe(false)
+    await wrapper.find('.wf-name').trigger('click')
+    expect(mocks.routerPush).toHaveBeenCalledWith({
+      path: '/workflow/dify',
+      query: { workflowId: '1' }
+    })
+  })
+
+  it('新建流程仅提供 Dify 创建并自动绑定独立应用', async () => {
+    mocks.createWorkflow.mockResolvedValue({ id: 3, name: '新 Dify 流程' })
+    const wrapper = mountDesign()
     await flushPromises()
+
+    await wrapper.findAll('button').find((node) => node.text().includes('新建流程'))!.trigger('click')
+    const nameInput = wrapper.find('.wf-modal input')
+    await nameInput.setValue('新 Dify 流程')
+    await wrapper.findAll('button').find((node) => node.text().includes('创建并进入编排'))!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.createWorkflow).toHaveBeenCalledWith(expect.objectContaining({
+      name: '新 Dify 流程',
+      changeNote: '新建流程初始化记录'
+    }))
+    expect(mocks.bindWorkflowDifyApp).toHaveBeenCalledWith(3)
+    expect(mocks.routerPush).toHaveBeenCalledWith({
+      path: '/workflow/dify',
+      query: { workflowId: '3' }
+    })
+  })
+
+  it('通过保留的 workflowId 直达参数进入存量本地画布并加载运行记录', async () => {
+    const wrapper = await mountLocalWorkflowDetail()
 
     expect(mocks.fetchWorkflow).toHaveBeenCalledWith(2)
     expect(mocks.fetchWorkflowRuns).toHaveBeenCalledWith(2)
@@ -268,11 +349,25 @@ describe('工作流编排页面', () => {
     expect(wrapper.text()).toContain('数据接入')
   })
 
+  it('模型与置信度配置页签首次打开时懒加载共享配置组件', async () => {
+    const wrapper = await mountLocalWorkflowDetail()
+
+    expect(mocks.fetchKbLibs).not.toHaveBeenCalled()
+    expect(mocks.fetchParams).not.toHaveBeenCalled()
+
+    await wrapper.findAll('.wf-tab').find((tab) => tab.text().includes('模型与置信度'))!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.fetchKbLibs).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchAiServices).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchParams).toHaveBeenCalledTimes(1)
+    expect(wrapper.find('.wf-cfg').exists()).toBe(true)
+    expect(wrapper.text()).toContain('置信度策略')
+    expect(wrapper.text()).toContain('审核结果输出规范')
+  })
+
   it('保存草稿前执行本地与后端 DSL 校验', async () => {
-    const wrapper = mountDesign()
-    await flushPromises()
-    await wrapper.findAll('.wf-name')[1].trigger('click')
-    await flushPromises()
+    const wrapper = await mountLocalWorkflowDetail()
 
     const saveButton = wrapper
       .findAll('button')
@@ -291,10 +386,7 @@ describe('工作流编排页面', () => {
   })
 
   it('本地校验不通过时阻断保存并展示问题', async () => {
-    const wrapper = mountDesign()
-    await flushPromises()
-    await wrapper.findAll('.wf-name')[1].trigger('click')
-    await flushPromises()
+    const wrapper = await mountLocalWorkflowDetail()
 
     const canvas = wrapper.findComponent(WorkflowCanvas)
     canvas.vm.$emit('update:modelValue', {
@@ -316,10 +408,7 @@ describe('工作流编排页面', () => {
   })
 
   it('调试面板支持断点暂停、继续执行与单节点调试', async () => {
-    const wrapper = mountDesign()
-    await flushPromises()
-    await wrapper.findAll('.wf-name')[1].trigger('click')
-    await flushPromises()
+    const wrapper = await mountLocalWorkflowDetail()
 
     await wrapper.findAll('.wf-node')[0].trigger('click')
     const debugButton = wrapper
@@ -371,10 +460,7 @@ describe('工作流编排页面', () => {
       .mockResolvedValue({ ...finishedRun, id: 41, status: 'CANCELLED', trace: [] })
     mocks.cancelWorkflowRun.mockResolvedValue({ ...finishedRun, id: 41, status: 'CANCELLED', trace: [] })
 
-    const wrapper = mountDesign()
-    await flushPromises()
-    await wrapper.findAll('.wf-name')[1].trigger('click')
-    await flushPromises()
+    const wrapper = await mountLocalWorkflowDetail()
 
     const runButton = wrapper.findAll('button').find((button) => button.text().includes('▶ 试运行'))
     await runButton!.trigger('click')
@@ -403,10 +489,7 @@ describe('工作流编排页面', () => {
 
   it('节点级追踪展示状态流、输入输出与执行日志', async () => {
     mocks.fetchWorkflowRuns.mockResolvedValue([traceRunDetail])
-    const wrapper = mountDesign()
-    await flushPromises()
-    await wrapper.findAll('.wf-name')[1].trigger('click')
-    await flushPromises()
+    const wrapper = await mountLocalWorkflowDetail()
 
     const traceTab = wrapper
       .findAll('.wf-tab')

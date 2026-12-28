@@ -744,16 +744,16 @@ class WorkflowNodeHandlersTest {
     }
 
     @Test
-    @DisplayName("规则节点：UNIT-D02 总投资从项目一户式档案补齐")
+    @DisplayName("规则节点：UNIT-002 总投资从项目一户式档案补齐")
     void ruleNodeLoadsInvestmentFromProjectArchive() {
-        BizRule rule = rule("R-2026-012", EFFECTIVE, "AMOUNT_EQ(IMPL-A04@SFA, UNIT-D02@UNIT)");
+        BizRule rule = rule("R-2026-012", EFFECTIVE, "AMOUNT_EQ(IMPL-003@SFA, UNIT-002@UNIT)");
         when(ruleMapper.selectList(any())).thenReturn(List.of(rule));
 
         BizIndicator implMeta = new BizIndicator();
-        implMeta.setCode("IMPL-A04");
+        implMeta.setCode("IMPL-003");
         implMeta.setCategory("IMPL");
         BizIndicator unitMeta = new BizIndicator();
-        unitMeta.setCode("UNIT-D02");
+        unitMeta.setCode("UNIT-002");
         unitMeta.setCategory("UNIT");
         unitMeta.setFieldName("invest_amount");
         when(indicatorMapper.selectList(any())).thenReturn(List.of(implMeta, unitMeta));
@@ -768,7 +768,7 @@ class WorkflowNodeHandlersTest {
         when(projectArchiveMapper.selectById(15L)).thenReturn(archive);
 
         Map<String, Object> indicator = new LinkedHashMap<>();
-        indicator.put("code", "IMPL-A04");
+        indicator.put("code", "IMPL-003");
         indicator.put("value", "401328.44");
         indicator.put("sourceDoc", "《实施方案》");
         indicator.put("category", "IMPL");
@@ -1032,9 +1032,13 @@ class WorkflowNodeHandlersTest {
         org.mockito.Mockito.lenient().when(budgetEvidenceResolver.resolve(any())).thenReturn(Map.of());
         org.mockito.Mockito.lenient().when(costEvidenceResolver.resolve(any())).thenReturn(Map.of());
         org.mockito.Mockito.lenient().when(revenueEvidenceResolver.resolve(any())).thenReturn(Map.of());
+        CurrentIssueEvidenceResolver currentIssueEvidenceResolver =
+                org.mockito.Mockito.mock(CurrentIssueEvidenceResolver.class);
+        org.mockito.Mockito.lenient().when(currentIssueEvidenceResolver.resolve(any())).thenReturn(Map.of());
         return new RuleVariableAssembler(dictItemMapper, indicatorValueMapper, indicatorMapper,
                 projectMapper, projectArchiveMapper, materialEvidenceResolver, complianceResolver,
-                budgetEvidenceResolver, costEvidenceResolver, revenueEvidenceResolver);
+                budgetEvidenceResolver, costEvidenceResolver, revenueEvidenceResolver,
+                currentIssueEvidenceResolver);
     }
 
     private WorkflowNode node(String type) {

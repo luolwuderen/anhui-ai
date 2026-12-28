@@ -16,14 +16,6 @@
           <input ref="nameInput" v-model="form.name" placeholder="如：2026年第5批次项目评审" />
         </div>
         <div class="field">
-          <label>审核层级<em>*</em></label>
-          <select v-model="form.auditTier">
-            <option v-for="item in auditTierOptions" :key="item.code" :value="item.code">
-              {{ item.name }}
-            </option>
-          </select>
-        </div>
-        <div class="field">
           <label>评审流程</label>
           <select v-model="form.workflowId">
             <option :value="null">未绑定（内置执行器）</option>
@@ -31,10 +23,6 @@
               {{ item.name }}{{ item.status === 'ENABLED' ? '' : '（未启用）' }}
             </option>
           </select>
-        </div>
-        <div class="field">
-          <label>数据来源</label>
-          <input :value="MIDDLE_DB_SOURCE" readonly style="background: #f8fafc; color: #6b7280" />
         </div>
       </div>
       <div class="field">
@@ -64,9 +52,7 @@
         <div class="form-grid">
           <div class="field">
             <label>触发事件</label>
-            <select v-model="form.trigger">
-              <option v-for="item in triggerOptions" :key="item.code" :value="item.code">{{ item.name }}</option>
-            </select>
+            <input :value="fixedTriggerName" readonly style="background: #f8fafc; color: #475569" />
           </div>
           <div class="field">
             <label>触发延迟</label>
@@ -86,8 +72,7 @@
           </div>
         </div>
         <p style="margin: 8px 0 0; font-size: 12px; line-height: 1.6; color: #8a94a6">
-          自动执行在批次数据就绪 / 新项目入库后触发，需已发布并绑定执行工作流；触发对象为本任务的项目清单。
-          「申报材料补齐」按项目触发：仅当补齐项目在本任务项目清单内才会执行。
+          触发事件固定为“新项目入库”，需已发布并绑定执行工作流；触发对象为本任务的项目清单。
         </p>
       </div>
 
@@ -139,12 +124,6 @@
       <div v-if="form.exec === 'MANUAL'" class="nt-cfg"></div>
 
       <div class="nt-sec">项目范围</div>
-      <div class="pm-hd">
-        <div class="pm-switch" style="margin-left: 0">
-          <span class="pm-sw" :class="{ on: projMode === 'cond' }" @click="setProjMode('cond')">按条件归集</span>
-          <span class="pm-sw" :class="{ on: projMode === 'import' }" @click="setProjMode('import')">导入项目清单</span>
-        </div>
-      </div>
 
       <div v-if="projMode === 'cond'">
         <div class="wz-grid">
@@ -192,7 +171,7 @@
               <input v-model="scope.sqlOn" type="checkbox" />
               <span>自定义条件（SQL）</span>
             </label>
-            <span class="wz-cs-tip">勾选后可直接编写 SQL，与上方条件叠加生效</span>
+            <span class="wz-cs-tip">勾选后可记录自定义 SQL；当前自动归集暂不解析 SQL 条件</span>
           </div>
           <div v-if="scope.sqlOn" class="wz-cs-bd">
             <textarea
@@ -255,7 +234,9 @@
               <td>{{ formatAmount(project.applyAmount) }}</td>
               <td>
                 <div class="mat-pct">
-                  <span class="tag" :class="project.maturity >= 100 ? 'green' : 'amber'">{{ project.maturity }}%</span>
+                  <span class="tag" :class="completenessTag(project.materialCompleteness)">
+                    {{ completenessText(project.materialCompleteness) }}
+                  </span>
                 </div>
               </td>
             </tr>
@@ -324,7 +305,11 @@
                 <td>{{ project.projectCode }}</td>
                 <td>{{ project.region }}</td>
                 <td>{{ project.unit }}</td>
-                <td><span class="tag" :class="project.maturity >= 100 ? 'green' : 'amber'">{{ project.maturity }}%</span></td>
+                <td>
+                  <span class="tag" :class="completenessTag(project.materialCompleteness)">
+                    {{ completenessText(project.materialCompleteness) }}
+                  </span>
+                </td>
               </tr>
               <tr v-if="!joinedProjects.length">
                 <td colspan="7" class="dr-empty">本任务暂无已加入的项目，关闭后可在「待导入」中重新选择加入</td>
@@ -397,8 +382,7 @@ const isEdit = computed(() => !!route.params.id)
 const nameInput = ref<HTMLInputElement | null>(null)
 const saving = ref(false)
 const projMode = ref<'cond' | 'import'>('cond')
-
-const MIDDLE_DB_SOURCE = '中间库（区县上报 / 地市上报项目数据）'
+const FIXED_TRIGGER_EVENT = 'PROJECT_NEW'
 
 const form = reactive({
   name: '',
@@ -406,7 +390,7 @@ const form = reactive({
   workflowId: null as number | null,
   desc: '',
   exec: '',
-  trigger: '',
+  trigger: FIXED_TRIGGER_EVENT,
   delay: '',
   min: 1,
   retry: '',
@@ -431,8 +415,10 @@ const projectOptions = reactive({
 })
 
 const execModes = computed(() => dictItems(dicts.value, 'task_exec_mode'))
-const auditTierOptions = computed(() => dictItems(dicts.value, 'task_audit_tier'))
-const triggerOptions = computed(() => dictItems(dicts.value, 'task_trigger_event'))
+const fixedTriggerName = computed(
+  () => dictItems(dicts.value, 'task_trigger_event').find((item) => item.code === FIXED_TRIGGER_EVENT)?.name
+    || '新项目入库'
+)
 const delayOptions = computed(() => dictItems(dicts.value, 'task_trigger_delay'))
 const retryOptions = computed(() => dictItems(dicts.value, 'task_retry_policy'))
 const freqOptions = computed(() => dictItems(dicts.value, 'task_exec_freq'))
@@ -480,7 +466,6 @@ async function loadDicts() {
   try {
     dicts.value = await fetchDicts([
       'task_exec_mode',
-      'task_audit_tier',
       'task_trigger_event',
       'task_trigger_delay',
       'task_retry_policy',
@@ -523,7 +508,7 @@ function firstCode(items: DictItem[]) {
 /** 默认值同样取自字典，避免在页面写死枚举 */
 function applyDictDefaults() {
   form.exec = form.exec || firstCode(execModes.value)
-  form.trigger = form.trigger || firstCode(triggerOptions.value)
+  form.trigger = FIXED_TRIGGER_EVENT
   form.delay = form.delay || firstCode(delayOptions.value)
   form.retry = form.retry || firstCode(retryOptions.value)
   form.freq = form.freq || firstCode(freqOptions.value)
@@ -543,16 +528,21 @@ function onRegionSelect(payload: { code: string; name: string; path: string } | 
   }
 }
 
-function setProjMode(mode: 'cond' | 'import') {
-  projMode.value = mode
-}
-
 function backToTask() {
   router.push('/task/list')
 }
 
 function formatAmount(value: number | null | undefined) {
   return Number(value || 0).toLocaleString('zh-CN')
+}
+
+function completenessText(value: number | null | undefined) {
+  return value === null || value === undefined ? '未登记' : `${value}%`
+}
+
+function completenessTag(value: number | null | undefined) {
+  if (value === null || value === undefined) return 'gray'
+  return value >= 100 ? 'green' : 'amber'
 }
 
 function clearSql() {
@@ -574,7 +564,7 @@ function applySql() {
     return
   }
   sqlMessage.error = false
-  sqlMessage.text = 'SQL 条件已记录，保存后随任务配置一并留存，执行时与上方条件叠加生效'
+  sqlMessage.text = 'SQL 条件已记录并随任务配置留存；当前自动归集按上方结构化条件匹配，启用自定义 SQL 后暂不自动追加新项目'
 }
 
 function toggleCheck(id: number) {
@@ -688,7 +678,8 @@ async function loadDetail() {
       const config = JSON.parse(detail.configJson)
       form.auditTier = config.auditTier || 'CITY'
       form.exec = toDictCode(execModes.value, config.exec) || form.exec
-      form.trigger = toDictCode(triggerOptions.value, config.trigger) || form.trigger
+      // 触发事件已按业务要求固定；编辑历史任务时也统一迁移为新项目入库。
+      form.trigger = FIXED_TRIGGER_EVENT
       form.delay = toDictCode(delayOptions.value, config.delay) || form.delay
       form.min = config.min ?? form.min
       form.retry = toDictCode(retryOptions.value, config.retry) || form.retry

@@ -10,10 +10,8 @@ const mocks = vi.hoisted(() => ({
   alert: vi.fn(),
   fetchLoginConfig: vi.fn(),
   fetchCaptcha: vi.fn(),
-  fetchPlugins: vi.fn(),
-  fetchSsoAuthorize: vi.fn(),
-  createMockTicket: vi.fn(),
   ssoCallback: vi.fn(),
+  ssoOAuth2Callback: vi.fn(),
   changePassword: vi.fn()
 }))
 
@@ -34,16 +32,10 @@ vi.mock('element-plus', () => ({
 vi.mock('@/api/auth', () => ({
   fetchLoginConfig: mocks.fetchLoginConfig,
   fetchCaptcha: mocks.fetchCaptcha,
-  fetchPlugins: mocks.fetchPlugins,
-  fetchSsoAuthorize: mocks.fetchSsoAuthorize,
-  createMockTicket: mocks.createMockTicket,
   ssoCallback: mocks.ssoCallback,
+  ssoOAuth2Callback: mocks.ssoOAuth2Callback,
   changePassword: mocks.changePassword
 }))
-vi.mock('@/views/login/LoginHero.vue', () => ({
-  default: { name: 'LoginHero', render: () => null }
-}))
-
 const REMEMBER_KEY = 'login:username'
 const LOGIN_DATA = {
   token: 'token-1',
@@ -85,11 +77,6 @@ beforeEach(() => {
     passwordComplexity: 'THREE_OF_FOUR'
   })
   mocks.fetchCaptcha.mockResolvedValue({ key: 'captcha-key', image: 'data:image/png;base64,AAAA' })
-  mocks.fetchPlugins.mockResolvedValue([
-    { code: 'READER', name: '版式文件阅读器', purpose: '在线查看申报材料', version: 'V3.2.1', fileSize: 2048 }
-  ])
-  mocks.fetchSsoAuthorize.mockResolvedValue({ mode: 'MOCK', authorizeUrl: '', callbackUrl: '/sso/callback' })
-  mocks.createMockTicket.mockResolvedValue({ ticket: 'ST-1', expireSeconds: 120 })
   mocks.ssoCallback.mockResolvedValue({ ...LOGIN_DATA, token: 'sso-token' })
   mocks.loadMenus.mockResolvedValue(undefined)
 })
@@ -99,19 +86,28 @@ afterEach(() => {
 })
 
 describe('登录页', () => {
-  it('渲染原型的品牌区、登录卡、统一身份认证入口与底部版权', async () => {
+  it('渲染品牌区、登录卡插画、记住账号与底部建设单位，不展示已移除入口', async () => {
     const wrapper = await mountLogin()
     const text = wrapper.text()
 
-    expect(text).toContain('政府债务 · 智能审核平台')
     expect(text).toContain('专项债券项目')
     expect(text).toContain('AI 智能审核')
     expect(text).toContain('用户登录')
     expect(text).toContain('验证码')
-    expect(text).toContain('统一身份认证登录')
     expect(text).toContain('记住账号')
-    expect(text).toContain('插件下载')
+    expect(text).toContain('建设单位')
     expect(text).toContain('安徽省财政厅')
+
+    expect(wrapper.find('.lg-scenery').exists()).toBe(true)
+    expect(wrapper.find('.lg-emblem').exists()).toBe(true)
+    expect(wrapper.find('.lg-illu img').exists()).toBe(true)
+    expect(wrapper.find('.lg-sub').exists()).toBe(false)
+    expect(wrapper.find('.lg-sso').exists()).toBe(false)
+    expect(wrapper.find('.lg-util').exists()).toBe(false)
+    expect(text).not.toContain('SECURE ACCESS')
+    expect(text).not.toContain('统一身份认证登录')
+    expect(text).not.toContain('插件下载')
+    expect(text).not.toContain('操作说明')
   })
 
   it('账号下拉使用真实演示账号并默认选中 admin', async () => {
@@ -203,46 +199,6 @@ describe('登录页', () => {
 
     expect(wrapper.text()).toContain('首次登录或口令已过期')
     expect(mocks.replace).not.toHaveBeenCalled()
-  })
-
-  it('插件下载弹窗展示插件清单与安装提示', async () => {
-    const wrapper = await mountLogin()
-    const utilLinks = wrapper.findAll('.lg-util a')
-
-    await utilLinks[0].trigger('click')
-    await flushPromises()
-
-    expect(mocks.fetchPlugins).toHaveBeenCalled()
-    expect(wrapper.text()).toContain('版式文件阅读器')
-    expect(wrapper.text()).toContain('国密算法签名校验')
-  })
-
-  it('操作说明弹窗展示使用步骤与支持信息', async () => {
-    const wrapper = await mountLogin()
-    const utilLinks = wrapper.findAll('.lg-util a')
-
-    await utilLinks[1].trigger('click')
-    await flushPromises()
-
-    expect(wrapper.text()).toContain('任务配置')
-    expect(wrapper.text()).toContain('服务热线')
-  })
-
-  it('统一身份认证演示模式可签发票据并完成免密登录', async () => {
-    const wrapper = await mountLogin()
-
-    await wrapper.find('.lg-sso a').trigger('click')
-    await flushPromises()
-    expect(wrapper.text()).toContain('统一身份认证')
-
-    const buttons = wrapper.findAll('.modal-foot .btn.primary')
-    await buttons[buttons.length - 1].trigger('click')
-    await flushPromises()
-
-    expect(mocks.createMockTicket).toHaveBeenCalledWith('admin')
-    expect(mocks.ssoCallback).toHaveBeenCalledWith('ST-1')
-    expect(mocks.applyLogin).toHaveBeenCalled()
-    expect(mocks.replace).toHaveBeenCalledWith('/home')
   })
 
   it('忘记密码提示联系管理员', async () => {

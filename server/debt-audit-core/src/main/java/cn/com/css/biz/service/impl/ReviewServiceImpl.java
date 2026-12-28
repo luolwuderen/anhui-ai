@@ -2,7 +2,9 @@ package cn.com.css.biz.service.impl;
 
 import cn.com.css.auth.CurrentUserHolder;
 import cn.com.css.auth.LoginUser;
+import cn.com.css.biz.dto.ReportDetailVO;
 import cn.com.css.biz.dto.ReviewBatchRequest;
+import cn.com.css.biz.dto.ReviewConclusionElemVO;
 import cn.com.css.biz.dto.ReviewDetailVO;
 import cn.com.css.biz.dto.ReviewFlowResultVO;
 import cn.com.css.biz.dto.ReviewItemConfirmRequest;
@@ -12,9 +14,11 @@ import cn.com.css.biz.dto.ReviewSubmitRequest;
 import cn.com.css.biz.dto.ReviewTaskVO;
 import cn.com.css.biz.dto.ReviewTrailVO;
 import cn.com.css.biz.entity.BizProjectAssignment;
+import cn.com.css.biz.entity.BizRuleConclusionElem;
 import cn.com.css.biz.entity.BizTaskRunProject;
 import cn.com.css.biz.entity.BizTaskRunProjectItem;
 import cn.com.css.biz.mapper.BizProjectAssignmentMapper;
+import cn.com.css.biz.mapper.BizRuleConclusionElemMapper;
 import cn.com.css.biz.mapper.BizTaskRunProjectItemMapper;
 import cn.com.css.biz.mapper.BizTaskRunProjectMapper;
 import cn.com.css.biz.service.AllocFlowService;
@@ -26,6 +30,7 @@ import cn.com.css.common.api.PageResult;
 import cn.com.css.common.exception.BizException;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
@@ -37,6 +42,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -50,6 +56,8 @@ public class ReviewServiceImpl implements ReviewService {
     private static final String ROLE_CITY_REVIEWER = "CITY_REVIEWER";
     private static final String ROLE_PROVINCE_REVIEWER = "PROVINCE_REVIEWER";
     private static final Set<String> ASSIGNMENT_ADMIN_ROLES = Set.of("SYS_ADMIN", "PROVINCE_ASSIGNER");
+    private static final String ELEM_STATUS_EFFECTIVE = "EFFECTIVE";
+    private static final Set<String> REVIEW_DISPLAY_ELEM_CODES = Set.of("BASIS", "LOC", "HINT", "SUMMARY");
 
     private final TaskService taskService;
     private final BizTaskRunProjectMapper runProjectMapper;
@@ -57,6 +65,7 @@ public class ReviewServiceImpl implements ReviewService {
     private final ReportService reportService;
     private final BizProjectAssignmentMapper assignmentMapper;
     private final AllocFlowService allocFlowService;
+    private final BizRuleConclusionElemMapper conclusionElemMapper;
 
     @Override
     public List<ReviewTaskVO> tasks() {
@@ -82,11 +91,23 @@ public class ReviewServiceImpl implements ReviewService {
             throw new BizException("复核项目不存在");
         }
         List<BizTaskRunProjectItem> items = itemMapper.selectByRunProject(runProjectId);
+        List<BizRuleConclusionElem> displayElems = listDisplayElems();
+        Set<String> visibleElemCodes = displayElems.stream()
+                .map(BizRuleConclusionElem::getCode)
+                .collect(Collectors.toSet());
+
         ReviewDetailVO detail = new ReviewDetailVO();
         detail.setProject(project);
-        detail.setItems(items.stream().map(this::toVO).toList());
+        detail.setConclusionElems(displayElems.stream().map(this::toElemVO).toList());
+        detail.setItems(items.stream().map(item -> toVO(item, visibleElemCodes)).toList());
         detail.setTrail(buildTrail(project, items));
         return detail;
+    }
+
+    @Override
+    public ReportDetailVO reportDetail(Long runProjectId) {
+        requireRow(runProjectId);
+        return reportService.detailByRunProjectId(runProjectId);
     }
 
     @Transactional
@@ -112,12 +133,16 @@ public class ReviewServiceImpl implements ReviewService {
         List<BizTaskRunProjectItem> items = itemMapper.selectByRunProject(runProjectId);
         int confirmed = countConfirmed(items);
         BizTaskRunProject update = new BizTaskRunProject();
-        update.setId(row.getId());
         update.setConfirmedCount(confirmed);
         update.setReviewStatus(BizTaskRunProject.REVIEW_DOING);
         update.setReviewerId(user.getUserId());
         update.setReviewerName(displayName(user));
-        runProjectMapper.updateById(update);
+        int changed = runProjectMapper.update(update, new LambdaUpdateWrapper<BizTaskRunProject>()
+                .eq(BizTaskRunProject::getId, row.getId())
+                .ne(BizTaskRunProject::getReviewStatus, BizTaskRunProject.REVIEW_DONE));
+        if (changed == 0) {
+            throw new BizException("复核已提交或状态已变更，请刷新后重试");
+        }
         return detail(runProjectId);
     }
 
@@ -176,7 +201,6 @@ public class ReviewServiceImpl implements ReviewService {
         }
 
         BizTaskRunProject update = new BizTaskRunProject();
-        update.setId(row.getId());
         update.setReviewStatus(BizTaskRunProject.REVIEW_DONE);
         update.setReviewResult(finalResult);
         update.setReviewOpinion(finalOpinion);
@@ -184,7 +208,12 @@ public class ReviewServiceImpl implements ReviewService {
         update.setReviewerId(user.getUserId());
         update.setReviewerName(name);
         update.setReviewTime(now);
-        runProjectMapper.updateById(update);
+        int changed = runProjectMapper.update(update, new LambdaUpdateWrapper<BizTaskRunProject>()
+                .eq(BizTaskRunProject::getId, row.getId())
+                .ne(BizTaskRunProject::getReviewStatus, BizTaskRunProject.REVIEW_DONE));
+        if (changed == 0) {
+            throw new BizException("该项目已完成复核，请勿重复提交");
+        }
         // 复核提交后自动生成终稿并锁定签章
         reportService.generateFinal(row.getId());
         return allocFlowService.onReviewCompleted(row, finalResult, finalOpinion, user);
@@ -264,7 +293,25 @@ public class ReviewServiceImpl implements ReviewService {
         return (int) items.stream().filter(item -> Integer.valueOf(1).equals(item.getConfirmed())).count();
     }
 
-    private ReviewItemVO toVO(BizTaskRunProjectItem item) {
+    private List<BizRuleConclusionElem> listDisplayElems() {
+        return conclusionElemMapper.selectList(new LambdaQueryWrapper<BizRuleConclusionElem>()
+                .eq(BizRuleConclusionElem::getScope, BizRuleConclusionElem.SCOPE_ITEM)
+                .in(BizRuleConclusionElem::getCode, REVIEW_DISPLAY_ELEM_CODES)
+                .eq(BizRuleConclusionElem::getShowFlag, 1)
+                .eq(BizRuleConclusionElem::getStatus, ELEM_STATUS_EFFECTIVE)
+                .orderByAsc(BizRuleConclusionElem::getSortNo)
+                .orderByAsc(BizRuleConclusionElem::getId));
+    }
+
+    private ReviewConclusionElemVO toElemVO(BizRuleConclusionElem elem) {
+        ReviewConclusionElemVO vo = new ReviewConclusionElemVO();
+        vo.setCode(elem.getCode());
+        vo.setName(elem.getName());
+        vo.setElemType(elem.getElemType());
+        return vo;
+    }
+
+    private ReviewItemVO toVO(BizTaskRunProjectItem item, Set<String> visibleElemCodes) {
         ReviewItemVO vo = new ReviewItemVO();
         vo.setId(item.getId());
         vo.setDim(item.getDim());
@@ -272,11 +319,12 @@ public class ReviewServiceImpl implements ReviewService {
         vo.setRuleDesc(item.getRuleDesc());
         vo.setRiskLevel(item.getRiskLevel());
         vo.setConclusion(item.getConclusion());
-        vo.setBasis(item.getBasis());
-        vo.setHint(item.getHint());
-        vo.setSummary(item.getSummary());
-        vo.setLocationFile(item.getLocationFile());
-        vo.setLocationField(item.getLocationField());
+        vo.setBasis(visibleElemCodes.contains("BASIS") ? item.getBasis() : null);
+        vo.setHint(visibleElemCodes.contains("HINT") ? item.getHint() : null);
+        vo.setSummary(visibleElemCodes.contains("SUMMARY") ? item.getSummary() : null);
+        boolean locationVisible = visibleElemCodes.contains("LOC");
+        vo.setLocationFile(locationVisible ? item.getLocationFile() : null);
+        vo.setLocationField(locationVisible ? item.getLocationField() : null);
         vo.setConfirmResult(item.getConfirmResult());
         vo.setConfirmOpinion(item.getConfirmOpinion());
         vo.setConfirmed(Integer.valueOf(1).equals(item.getConfirmed()));

@@ -238,7 +238,7 @@ class OpenApiIT extends AbstractIntegrationTest {
         jdbcTemplate.update("INSERT IGNORE INTO sys_tenant (id, tenant_code, tenant_name, status) "
                 + "VALUES (?, 'IT_T2', 'IT 第二租户', 1)", OTHER_TENANT_ID);
         jdbcTemplate.update("INSERT INTO biz_project (tenant_id, project_code, project_name, region, batch, unit, "
-                        + "project_type, fund_field, apply_amount, maturity, status) "
+                        + "project_type, fund_field, apply_amount, material_completeness, status) "
                         + "VALUES (?, 'IT-OTHER-T1', 'IT 其他租户项目', '测试区', 'IT 批次', 'IT 单位', "
                         + "'在建', '市政', 1000, 10, 1)",
                 OTHER_TENANT_ID);

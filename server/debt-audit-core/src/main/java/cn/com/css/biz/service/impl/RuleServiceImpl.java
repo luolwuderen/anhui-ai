@@ -7,17 +7,20 @@ import cn.com.css.biz.ai.AiModelGateway;
 import cn.com.css.biz.ai.AiPromptDefaults;
 import cn.com.css.biz.dto.AiTestResultVO;
 import cn.com.css.biz.dto.RuleDetailVO;
+import cn.com.css.biz.dto.RuleCategorySaveRequest;
 import cn.com.css.biz.dto.RuleEvalResult;
 import cn.com.css.biz.dto.RuleSaveRequest;
 import cn.com.css.biz.dto.RuleTestResultVO;
 import cn.com.css.biz.dto.RuleTreeVO;
 import cn.com.css.biz.entity.BizAiPrompt;
 import cn.com.css.biz.entity.BizRule;
+import cn.com.css.biz.entity.BizRuleCategory;
 import cn.com.css.biz.entity.BizRuleCase;
 import cn.com.css.biz.entity.BizRuleOcrItem;
 import cn.com.css.biz.entity.BizRuleSealItem;
 import cn.com.css.biz.entity.BizRuleVersion;
 import cn.com.css.biz.mapper.BizRuleCaseMapper;
+import cn.com.css.biz.mapper.BizRuleCategoryMapper;
 import cn.com.css.biz.mapper.BizRuleMapper;
 import cn.com.css.biz.mapper.BizRuleOcrItemMapper;
 import cn.com.css.biz.mapper.BizRuleSealItemMapper;
@@ -41,10 +44,14 @@ import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -55,8 +62,7 @@ import java.util.regex.Pattern;
 @RequiredArgsConstructor
 public class RuleServiceImpl implements RuleService {
 
-    private static final List<String> ANALYSIS_ORDER = List.of(
-            BizRule.ANA_CONSISTENCY, BizRule.ANA_COMPLIANCE, BizRule.ANA_RATIONALITY);
+    private static final List<String> ANALYSIS_ORDER = BizRule.ANALYSIS_TYPES;
     private static final List<String> RULE_TYPES = List.of(
             BizRule.TYPE_CODE, BizRule.TYPE_AI, BizRule.TYPE_SEAL);
     private static final List<String> RULE_STATUS = List.of(
@@ -72,6 +78,7 @@ public class RuleServiceImpl implements RuleService {
     private static final Pattern VERSION_PATTERN = Pattern.compile("^V(\\d+)\\.(\\d+)$");
 
     private final BizRuleMapper ruleMapper;
+    private final BizRuleCategoryMapper categoryMapper;
     private final BizRuleSealItemMapper sealItemMapper;
     private final BizRuleOcrItemMapper ocrItemMapper;
     private final BizRuleVersionMapper versionMapper;
@@ -123,6 +130,7 @@ public class RuleServiceImpl implements RuleService {
             groupRules.forEach(rule -> group.getRules().add(toLite(rule)));
             vo.getGroups().add(group);
         }
+        vo.setCategories(buildCategoryVOs(listCategories(), all));
         return vo;
     }
 
@@ -131,6 +139,71 @@ public class RuleServiceImpl implements RuleService {
         return ruleMapper.selectList(new LambdaQueryWrapper<BizRule>()
                         .orderByAsc(BizRule::getCode))
                 .stream().map(this::toLite).toList();
+    }
+
+    @Override
+    public List<RuleTreeVO.CategoryVO> categories() {
+        return buildCategoryVOs(listCategories(), ruleMapper.selectList(null));
+    }
+
+    @Override
+    @Transactional
+    public BizRuleCategory createCategory(RuleCategorySaveRequest request, String operator) {
+        String name = normalizeCategoryName(request);
+        Long parentId = normalizeParentId(request == null ? null : request.getParentId());
+        validateParentExists(parentId);
+        validateSiblingName(parentId, name, null);
+
+        BizRuleCategory category = new BizRuleCategory();
+        category.setParentId(parentId);
+        category.setCategoryCode(generateCategoryCode());
+        category.setCategoryName(name);
+        category.setSortNo(0);
+        category.setCreatedBy(operator);
+        category.setUpdatedBy(operator);
+        LocalDateTime now = LocalDateTime.now();
+        category.setCreateTime(now);
+        category.setUpdateTime(now);
+        categoryMapper.insert(category);
+        return category;
+    }
+
+    @Override
+    @Transactional
+    public BizRuleCategory updateCategory(Long id, RuleCategorySaveRequest request, String operator) {
+        BizRuleCategory existing = getCategory(id);
+        String name = normalizeCategoryName(request);
+        Long parentId = normalizeParentId(request == null ? null : request.getParentId());
+        if (parentId.equals(id)) {
+            throw new BizException("上级分类不能选择当前分类");
+        }
+        validateParentExists(parentId);
+        validateNotDescendant(id, parentId);
+        validateSiblingName(parentId, name, id);
+
+        existing.setParentId(parentId);
+        existing.setCategoryName(name);
+        existing.setUpdatedBy(operator);
+        existing.setUpdateTime(LocalDateTime.now());
+        categoryMapper.updateById(existing);
+        return existing;
+    }
+
+    @Override
+    @Transactional
+    public void deleteCategory(Long id, String operator) {
+        BizRuleCategory category = getCategory(id);
+        Long childCount = categoryMapper.selectCount(new LambdaQueryWrapper<BizRuleCategory>()
+                .eq(BizRuleCategory::getParentId, id));
+        if (childCount != null && childCount > 0) {
+            throw new BizException("该分类下存在子分类，请先删除子分类");
+        }
+        Long ruleCount = ruleMapper.selectCount(new LambdaQueryWrapper<BizRule>()
+                .eq(BizRule::getCategoryId, id));
+        if (ruleCount != null && ruleCount > 0) {
+            throw new BizException("该分类下仍有规则，请先调整规则分类后再删除");
+        }
+        categoryMapper.deleteById(category.getId());
     }
 
     @Override
@@ -170,6 +243,113 @@ public class RuleServiceImpl implements RuleService {
             return List.of();
         }
         return ruleMapper.selectBatchIds(ids);
+    }
+
+    private BizRuleCategory getCategory(Long id) {
+        if (id == null) {
+            throw new BizException("规则分类不存在");
+        }
+        BizRuleCategory category = categoryMapper.selectById(id);
+        if (category == null) {
+            throw new BizException("规则分类不存在或已删除");
+        }
+        return category;
+    }
+
+    private List<BizRuleCategory> listCategories() {
+        return categoryMapper.selectList(new LambdaQueryWrapper<BizRuleCategory>()
+                .orderByAsc(BizRuleCategory::getSortNo)
+                .orderByAsc(BizRuleCategory::getId));
+    }
+
+    private List<RuleTreeVO.CategoryVO> buildCategoryVOs(List<BizRuleCategory> categories,
+                                                         List<BizRule> rules) {
+        Map<Long, BizRuleCategory> categoryMap = new HashMap<>();
+        categories.forEach(category -> categoryMap.put(category.getId(), category));
+
+        Map<Long, Integer> counts = new HashMap<>();
+        for (BizRule rule : rules) {
+            Long currentId = rule.getCategoryId();
+            Set<Long> guard = new HashSet<>();
+            while (currentId != null && currentId > 0 && categoryMap.containsKey(currentId)
+                    && guard.add(currentId)) {
+                counts.merge(currentId, 1, Integer::sum);
+                BizRuleCategory current = categoryMap.get(currentId);
+                currentId = current.getParentId();
+            }
+        }
+
+        List<RuleTreeVO.CategoryVO> result = new ArrayList<>();
+        for (BizRuleCategory category : categories) {
+            RuleTreeVO.CategoryVO vo = new RuleTreeVO.CategoryVO();
+            vo.setId(category.getId());
+            vo.setParentId(category.getParentId());
+            vo.setCode(category.getCategoryCode());
+            vo.setName(category.getCategoryName());
+            vo.setSortNo(category.getSortNo());
+            vo.setRuleCount(counts.getOrDefault(category.getId(), 0));
+            result.add(vo);
+        }
+        return result;
+    }
+
+    private String normalizeCategoryName(RuleCategorySaveRequest request) {
+        if (request == null || !hasText(request.getName())) {
+            throw new BizException("分类名称不能为空");
+        }
+        String name = request.getName().trim();
+        if (name.length() > 100) {
+            throw new BizException("分类名称不能超过100个字符");
+        }
+        return name;
+    }
+
+    private Long normalizeParentId(Long parentId) {
+        return parentId == null || parentId <= 0 ? 0L : parentId;
+    }
+
+    private void validateParentExists(Long parentId) {
+        if (parentId != null && parentId > 0) {
+            getCategory(parentId);
+        }
+    }
+
+    private void validateSiblingName(Long parentId, String name, Long excludeId) {
+        Long count = categoryMapper.selectCount(new LambdaQueryWrapper<BizRuleCategory>()
+                .eq(BizRuleCategory::getParentId, normalizeParentId(parentId))
+                .eq(BizRuleCategory::getCategoryName, name)
+                .ne(excludeId != null, BizRuleCategory::getId, excludeId));
+        if (count != null && count > 0) {
+            throw new BizException("同一上级分类下已存在「" + name + "」");
+        }
+    }
+
+    private void validateNotDescendant(Long categoryId, Long newParentId) {
+        Long cursor = newParentId;
+        Set<Long> guard = new HashSet<>();
+        while (cursor != null && cursor > 0 && guard.add(cursor)) {
+            if (cursor.equals(categoryId)) {
+                throw new BizException("不能将分类移动到自身或其子分类下");
+            }
+            BizRuleCategory parent = categoryMapper.selectById(cursor);
+            if (parent == null) {
+                return;
+            }
+            cursor = parent.getParentId();
+        }
+    }
+
+    private String generateCategoryCode() {
+        for (int i = 0; i < 5; i++) {
+            String code = "CUSTOM_" + UUID.randomUUID().toString().replace("-", "")
+                    .substring(0, 16).toUpperCase();
+            Long count = categoryMapper.selectCount(new LambdaQueryWrapper<BizRuleCategory>()
+                    .eq(BizRuleCategory::getCategoryCode, code));
+            if (count == null || count == 0) {
+                return code;
+            }
+        }
+        throw new BizException("分类编码生成失败，请重试");
     }
 
     @Transactional
@@ -543,6 +723,9 @@ public class RuleServiceImpl implements RuleService {
         if (hasText(request.getAnalysisType()) && !ANALYSIS_ORDER.contains(request.getAnalysisType())) {
             throw new BizException("不支持的分析类型：" + request.getAnalysisType());
         }
+        if (request.getCategoryId() != null) {
+            getCategory(request.getCategoryId());
+        }
         Long exists = ruleMapper.selectCount(new LambdaQueryWrapper<BizRule>()
                 .eq(BizRule::getCode, request.getCode().trim())
                 .ne(excludeId != null, BizRule::getId, excludeId));
@@ -555,7 +738,8 @@ public class RuleServiceImpl implements RuleService {
         rule.setCode(request.getCode().trim());
         rule.setName(request.getName().trim());
         rule.setAnalysisType(hasText(request.getAnalysisType())
-                ? request.getAnalysisType() : BizRule.ANA_CONSISTENCY);
+                ? request.getAnalysisType() : BizRule.ANA_COMPLETENESS);
+        rule.setCategoryId(request.getCategoryId());
         rule.setRuleType(request.getRuleType());
         rule.setL1(request.getL1());
         rule.setL2(request.getL2());
@@ -651,6 +835,7 @@ public class RuleServiceImpl implements RuleService {
         map.put("规则一级条目", rule.getL1());
         map.put("规则二级条目", rule.getL2());
         map.put("分析类型", rule.getAnalysisType());
+        map.put("规则分类ID", rule.getCategoryId());
         map.put("规则类型", rule.getRuleType());
         map.put("评审内容", rule.getContent());
         map.put("判定表达式", rule.getExpression());
@@ -666,6 +851,9 @@ public class RuleServiceImpl implements RuleService {
         appendChange(changes, "规则一级条目", existing.getL1(), request.getL1());
         appendChange(changes, "规则二级条目", existing.getL2(), request.getL2());
         appendChange(changes, "分析类型", existing.getAnalysisType(), request.getAnalysisType());
+        if (!Objects.equals(existing.getCategoryId(), request.getCategoryId())) {
+            changes.add("规则分类");
+        }
         appendChange(changes, "规则类型", existing.getRuleType(), request.getRuleType());
         appendChange(changes, "评审内容", existing.getContent(), request.getContent());
         appendChange(changes, "判定表达式", existing.getExpression(), request.getExpression());
@@ -705,6 +893,7 @@ public class RuleServiceImpl implements RuleService {
         vo.setL1(rule.getL1());
         vo.setL2(rule.getL2());
         vo.setAnalysisType(rule.getAnalysisType());
+        vo.setCategoryId(rule.getCategoryId());
         vo.setRuleType(rule.getRuleType());
         vo.setStatus(rule.getStatus());
         vo.setIsKey(rule.getIsKey());

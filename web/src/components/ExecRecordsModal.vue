@@ -39,7 +39,7 @@
               </div>
               <div class="rec-kv">
                 <div><span>项目类型</span><b>{{ detail.projectType || '—' }}</b></div>
-                <div><span>材料完整度</span><b>{{ detail.maturity ?? 0 }}%</b></div>
+                <div><span>材料完整度</span><b>{{ completenessText(detail.materialCompleteness) }}</b></div>
                 <div><span>审核结果</span><b>{{ resultLabel(detail.status) }}</b></div>
                 <div><span>人工复核</span><b>{{ reviewLabel(detail.reviewStatus) }}</b></div>
               </div>
@@ -120,6 +120,10 @@ const resultLabel = (status?: string) => dictLabel(props.dicts, 'task_audit_resu
 const reviewLabel = (status?: string) => dictLabel(props.dicts, 'task_review_status', status)
 
 const isResult = (status?: string) => ['PASS', 'FAIL', 'INSUFFICIENT'].includes(status || '')
+
+function completenessText(value?: number | null) {
+  return value === null || value === undefined ? '未登记' : `${value}%`
+}
 
 function runTag(status?: string) {
   if (status === 'RUNNING') return 'amber'

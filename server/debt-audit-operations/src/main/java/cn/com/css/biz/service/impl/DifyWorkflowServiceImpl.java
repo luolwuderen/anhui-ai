@@ -13,14 +13,19 @@ import cn.com.css.biz.dto.DifyRunVO;
 import cn.com.css.biz.entity.BizWorkflowDifyRun;
 import cn.com.css.biz.mapper.BizWorkflowDifyRunMapper;
 import cn.com.css.biz.service.DifyWorkflowService;
+import cn.com.css.biz.service.WorkflowDifyBindingService;
+import cn.com.css.biz.workflow.engine.WorkflowRunResult;
+import cn.com.css.biz.workflow.trigger.WorkflowRunFinishedEvent;
 import cn.com.css.common.exception.BizException;
+import cn.com.css.common.tenant.TenantContext;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.fasterxml.jackson.core.type.TypeReference;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import lombok.RequiredArgsConstructor;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import java.time.LocalDateTime;
@@ -29,13 +34,13 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ThreadLocalRandom;
 
 /**
  * {@link DifyWorkflowService} 的默认实现：透明转发 Dify 工作流接口，运行结果落库。
  */
 @Service
-@RequiredArgsConstructor
 public class DifyWorkflowServiceImpl implements DifyWorkflowService {
 
     private static final Logger log = LoggerFactory.getLogger(DifyWorkflowService.class);
@@ -48,6 +53,25 @@ public class DifyWorkflowServiceImpl implements DifyWorkflowService {
     private final DifyWorkflowClient client;
     private final BizWorkflowDifyRunMapper runMapper;
     private final ObjectMapper objectMapper;
+    private final WorkflowDifyBindingService bindingService;
+    private final ApplicationEventPublisher eventPublisher;
+    private final Executor taskExecutor;
+
+    public DifyWorkflowServiceImpl(DifyConfigProvider configProvider,
+                                   DifyWorkflowClient client,
+                                   BizWorkflowDifyRunMapper runMapper,
+                                   ObjectMapper objectMapper,
+                                   WorkflowDifyBindingService bindingService,
+                                   ApplicationEventPublisher eventPublisher,
+                                   @Qualifier("taskRunExecutor") Executor taskExecutor) {
+        this.configProvider = configProvider;
+        this.client = client;
+        this.runMapper = runMapper;
+        this.objectMapper = objectMapper;
+        this.bindingService = bindingService;
+        this.eventPublisher = eventPublisher;
+        this.taskExecutor = taskExecutor;
+    }
 
     @Override
     public DifyConfigVO config() {
@@ -97,14 +121,62 @@ public class DifyWorkflowServiceImpl implements DifyWorkflowService {
 
     @Override
     public DifyRunVO run(DifyRunRequest request) {
-        DifyConfig config = configProvider.current();
-        if (!config.configured()) {
-            throw new BizException("Dify 未配置：请在「系统管理 / 参数配置」填写 dify.api.base-url、dify.app.id 与 dify.api.key");
-        }
-        Map<String, Object> inputs = request == null || request.getInputs() == null
-                ? new LinkedHashMap<>() : request.getInputs();
         Long workflowId = request == null ? null : request.getWorkflowId();
+        ResolvedRuntime runtime = resolveRuntime(workflowId);
+        Map<String, Object> inputs = normalizeInputs(request == null ? null : request.getInputs());
 
+        BizWorkflowDifyRun row = newRow(workflowId, runtime.config(), inputs);
+        if (request != null) {
+            row.setBizType(trimToNull(request.getBizType()));
+            row.setBizId(request.getBizId());
+        }
+        runMapper.insert(row);
+
+        invokeAndStore(row, runtime.config(), inputs);
+        if ("FAILED".equals(row.getStatus())) {
+            throw new BizException(row.getErrorMessage() == null
+                    ? "Dify 工作流执行失败" : row.getErrorMessage());
+        }
+        return toVO(row);
+    }
+
+    @Override
+    public Long submitTaskRun(Long workflowId, Map<String, Object> rawInputs, String bizType, Long bizId) {
+        if (workflowId == null) {
+            throw new BizException("任务执行缺少本地流程 ID");
+        }
+        ResolvedRuntime runtime = resolveRuntime(workflowId);
+        Map<String, Object> inputs = normalizeInputs(rawInputs);
+        BizWorkflowDifyRun row = newRow(workflowId, runtime.config(), inputs);
+        row.setBizType(trimToNull(bizType));
+        row.setBizId(bizId);
+        runMapper.insert(row);
+        Long runId = row.getId();
+
+        taskExecutor.execute(() -> TenantContext.platform(() -> {
+            invokeAndStore(row, runtime.config(), inputs);
+            publishFinished(row);
+        }));
+        return runId;
+    }
+
+    private ResolvedRuntime resolveRuntime(Long workflowId) {
+        DifyConfig globalConfig = configProvider.current();
+        WorkflowDifyBindingService.ResolvedCredential credential =
+                bindingService.findDifyCredential(workflowId);
+        DifyConfig config = credential == null ? globalConfig
+                : globalConfig.withAppCredential(credential.appId(), credential.apiKey());
+        if (!config.configured()) {
+            if (credential != null) {
+                throw new BizException("当前流程的 Dify 应用凭证不完整，请重新绑定 Dify 应用");
+            }
+            throw new BizException("Dify 未配置：请在「系统管理 / 参数配置」填写 dify.api.base-url、dify.app.id 与 dify.api.key，"
+                    + "或在流程列表为指定流程绑定独立 Dify 应用");
+        }
+        return new ResolvedRuntime(config, credential);
+    }
+
+    private BizWorkflowDifyRun newRow(Long workflowId, DifyConfig config, Map<String, Object> inputs) {
         BizWorkflowDifyRun row = new BizWorkflowDifyRun();
         row.setRunNo(nextRunNo());
         row.setWorkflowId(workflowId);
@@ -113,8 +185,10 @@ public class DifyWorkflowServiceImpl implements DifyWorkflowService {
         row.setStatus("RUNNING");
         row.setInputsJson(writeJson(inputs));
         row.setOperator(operatorName());
-        runMapper.insert(row);
+        return row;
+    }
 
+    private void invokeAndStore(BizWorkflowDifyRun row, DifyConfig config, Map<String, Object> inputs) {
         long start = System.currentTimeMillis();
         try {
             JsonNode response = client.runWorkflow(config, inputs);
@@ -129,18 +203,67 @@ public class DifyWorkflowServiceImpl implements DifyWorkflowService {
             row.setElapsedMs(elapsed);
             row.setTotalTokens(data.path("total_tokens").isNumber() ? data.path("total_tokens").asLong() : null);
             row.setTotalSteps(data.path("total_steps").isNumber() ? data.path("total_steps").asInt() : null);
-            row.setUpdateTime(LocalDateTime.now());
-            runMapper.updateById(row);
-            return toVO(row);
-        } catch (DifyClientException e) {
+        } catch (RuntimeException e) {
             row.setStatus("FAILED");
             row.setErrorMessage(trim(e.getMessage()));
             row.setElapsedMs(System.currentTimeMillis() - start);
+            log.warn("Dify 工作流执行失败 runNo={}：{}", row.getRunNo(), e.getMessage());
+        } finally {
             row.setUpdateTime(LocalDateTime.now());
             runMapper.updateById(row);
-            log.warn("Dify 试运行失败 runNo={}：{}", row.getRunNo(), e.getMessage());
-            throw new BizException(e.getMessage());
         }
+    }
+
+    private void publishFinished(BizWorkflowDifyRun row) {
+        if (row.getBizType() == null || row.getBizId() == null) {
+            return;
+        }
+        boolean succeeded = "SUCCEEDED".equals(row.getStatus());
+        Map<String, Object> outputs = readMap(row.getOutputsJson());
+        WorkflowRunFinishedEvent event = new WorkflowRunFinishedEvent(
+                row.getId(), row.getWorkflowId(), row.getBizType(), row.getBizId(),
+                succeeded ? WorkflowRunResult.SUCCESS : WorkflowRunResult.FAILED,
+                row.getErrorMessage(), outputs);
+        try {
+            eventPublisher.publishEvent(event);
+        } catch (RuntimeException e) {
+            log.warn("Dify 运行终态事件处理失败 difyRunId={}：{}", row.getId(), e.getMessage());
+        }
+    }
+
+    private Map<String, Object> normalizeInputs(Map<String, Object> raw) {
+        Map<String, Object> inputs = raw == null ? new LinkedHashMap<>() : new LinkedHashMap<>(raw);
+        Object projectId = firstPresent(inputs.get("project_id"), inputs.get("projectId"));
+        if (projectId == null) {
+            Object projectIds = inputs.get("projectIds");
+            if (projectIds instanceof List<?> list && !list.isEmpty()) {
+                projectId = list.get(0);
+            }
+        }
+        if (projectId != null) {
+            inputs.put("project_id", String.valueOf(projectId));
+        }
+        Object ruleCodes = firstPresent(inputs.get("rule_codes"), inputs.get("ruleCodes"));
+        if (ruleCodes != null) {
+            inputs.put("rule_codes", ruleCodes);
+        }
+        return inputs;
+    }
+
+    private static Object firstPresent(Object... values) {
+        if (values == null) {
+            return null;
+        }
+        for (Object value : values) {
+            if (value != null && !value.toString().isBlank()) {
+                return value;
+            }
+        }
+        return null;
+    }
+
+    private record ResolvedRuntime(DifyConfig config,
+                                   WorkflowDifyBindingService.ResolvedCredential credential) {
     }
 
     @Override
@@ -168,7 +291,7 @@ public class DifyWorkflowServiceImpl implements DifyWorkflowService {
 
     private String notice(DifyConfig config) {
         if (!config.enabled()) {
-            return "未启用 Dify 编排（dify.enabled=false），流程编排仍使用本地引擎";
+            return "未启用 Dify 编排（dify.enabled=false），请先开启后再进入流程编排";
         }
         if (!config.configured()) {
             List<String> missing = new ArrayList<>();
@@ -198,6 +321,8 @@ public class DifyWorkflowServiceImpl implements DifyWorkflowService {
         vo.setId(row.getId());
         vo.setRunNo(row.getRunNo());
         vo.setWorkflowId(row.getWorkflowId());
+        vo.setBizType(row.getBizType());
+        vo.setBizId(row.getBizId());
         vo.setAppId(row.getAppId());
         vo.setTaskId(row.getTaskId());
         vo.setDifyRunId(row.getDifyRunId());
@@ -268,10 +393,18 @@ public class DifyWorkflowServiceImpl implements DifyWorkflowService {
     }
 
     private static String trim(String message) {
-        if (message == null || message.isBlank()) {
+        String value = trimToNull(message);
+        if (value == null) {
             return null;
         }
-        return message.length() <= ERROR_LIMIT ? message : message.substring(0, ERROR_LIMIT);
+        return value.length() <= ERROR_LIMIT ? value : value.substring(0, ERROR_LIMIT);
+    }
+
+    private static String trimToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value.trim();
     }
 
     private static String nextRunNo() {

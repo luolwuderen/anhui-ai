@@ -2,10 +2,12 @@ package cn.com.css.biz.service;
 
 import cn.com.css.biz.dto.AiTestResultVO;
 import cn.com.css.biz.dto.RuleDetailVO;
+import cn.com.css.biz.dto.RuleCategorySaveRequest;
 import cn.com.css.biz.dto.RuleSaveRequest;
 import cn.com.css.biz.dto.RuleTestResultVO;
 import cn.com.css.biz.dto.RuleTreeVO;
 import cn.com.css.biz.entity.BizRule;
+import cn.com.css.biz.entity.BizRuleCategory;
 import cn.com.css.biz.entity.BizRuleVersion;
 
 import java.util.Collection;
@@ -20,6 +22,15 @@ public interface RuleService {
     RuleTreeVO tree(String keyword, String status);
 
     List<RuleTreeVO.RuleLiteVO> options();
+
+    /** 全量规则分类（扁平列表，含分类下规则数量）。 */
+    List<RuleTreeVO.CategoryVO> categories();
+
+    BizRuleCategory createCategory(RuleCategorySaveRequest request, String operator);
+
+    BizRuleCategory updateCategory(Long id, RuleCategorySaveRequest request, String operator);
+
+    void deleteCategory(Long id, String operator);
 
     RuleDetailVO detail(Long id);
 

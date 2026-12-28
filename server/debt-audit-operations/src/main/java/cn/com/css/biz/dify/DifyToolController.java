@@ -1,5 +1,7 @@
 package cn.com.css.biz.dify;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import cn.com.css.biz.dto.IndicatorTreeVO;
 import cn.com.css.biz.dto.KbSearchResultVO;
 import cn.com.css.biz.dto.ProjectArchiveVO;
@@ -8,7 +10,13 @@ import cn.com.css.biz.dto.ProjectVO;
 import cn.com.css.biz.dto.RuleTreeVO;
 import cn.com.css.biz.entity.BizIndicator;
 import cn.com.css.biz.entity.BizIndicatorValue;
+import cn.com.css.biz.entity.BizKbDoc;
+import cn.com.css.biz.entity.BizKbLib;
+import cn.com.css.biz.entity.BizParseTask;
 import cn.com.css.biz.entity.BizProjectFile;
+import cn.com.css.biz.mapper.BizKbDocMapper;
+import cn.com.css.biz.mapper.BizKbLibMapper;
+import cn.com.css.biz.mapper.BizParseTaskMapper;
 import cn.com.css.biz.service.IndicatorService;
 import cn.com.css.biz.service.IndicatorValueService;
 import cn.com.css.biz.service.KbService;
@@ -65,8 +73,11 @@ public class DifyToolController {
     private final IndicatorValueService indicatorValueService;
     private final RuleService ruleService;
     private final KbService kbService;
+    private final BizKbLibMapper kbLibMapper;
+    private final BizKbDocMapper kbDocMapper;
+    private final BizParseTaskMapper parseTaskMapper;
 
-    /** 工具清单：Dify 侧导入该地址即可生成 7 个自定义工具。 */
+    /** 工具清单：Dify 侧导入该地址即可生成 8 个自定义工具。 */
     @GetMapping(value = "/openapi.json", produces = MediaType.APPLICATION_JSON_VALUE)
     public ResponseEntity<String> openApi() {
         String base = ServletUriComponentsBuilder.fromCurrentContextPath().build().toUriString();
@@ -103,7 +114,8 @@ public class DifyToolController {
             item.put("projectType", project.getProjectType());
             item.put("fundField", project.getFundField());
             item.put("applyAmount", project.getApplyAmount());
-            item.put("maturity", project.getMaturity());
+            item.put("materialCompleteness", project.getMaterialCompleteness());
+            item.put("bondTerm", project.getBondTerm());
             items.add(item);
         }
         Map<String, Object> body = new LinkedHashMap<>();
@@ -264,6 +276,108 @@ public class DifyToolController {
         return ResponseEntity.ok(body);
     }
 
+    /**
+     * 文件解析结果：汇总项目资料库中的真实解析文本与解析任务状态。
+     * 材料登记本身不保存文件二进制，项目资料库文本由解析服务或文档导入回填。
+     */
+    @GetMapping("/projects/{projectId}/parsed-files")
+    public ResponseEntity<Object> parsedFiles(@PathVariable Long projectId,
+                                              @RequestParam(defaultValue = "800") Integer excerptChars,
+                                              @RequestParam(required = false) String keywords,
+                                              @RequestHeader(value = TOKEN_HEADER, required = false) String tokenHeader,
+                                              @RequestHeader(value = "Authorization", required = false) String authorization) {
+        ResponseEntity<Object> denied = authorize(tokenHeader, authorization);
+        if (denied != null) {
+            return denied;
+        }
+
+        ProjectArchiveVO project;
+        try {
+            project = projectService.archive(projectId);
+        } catch (BizException e) {
+            return ResponseEntity.status(404).body(Map.of("error", e.getMessage()));
+        }
+
+        int excerptLimit = Math.min(Math.max(excerptChars == null ? 800 : excerptChars, 0), 4000);
+        List<String> keywordList = parseKeywords(keywords);
+        List<BizKbLib> libs = kbLibMapper.selectList(new LambdaQueryWrapper<BizKbLib>()
+                .eq(BizKbLib::getProjectId, projectId)
+                .orderByAsc(BizKbLib::getId));
+        List<Long> libIds = libs.stream().map(BizKbLib::getId).toList();
+
+        List<Map<String, Object>> documents = new ArrayList<>();
+        if (!libIds.isEmpty()) {
+            Page<BizKbDoc> page = kbDocMapper.selectPage(new Page<>(1, MAX_ITEMS),
+                    new LambdaQueryWrapper<BizKbDoc>()
+                            .in(BizKbDoc::getLibId, libIds)
+                            .orderByAsc(BizKbDoc::getLibId)
+                            .orderByAsc(BizKbDoc::getId));
+            for (BizKbDoc doc : page.getRecords()) {
+                String fullText = doc.getContentText() == null ? "" : doc.getContentText().strip();
+                String excerpt = fullText.length() <= excerptLimit
+                        ? fullText : fullText.substring(0, excerptLimit);
+                Map<String, Object> item = new LinkedHashMap<>();
+                item.put("source", "KNOWLEDGE_BASE");
+                item.put("docId", doc.getId());
+                item.put("libId", doc.getLibId());
+                item.put("fileName", doc.getDocName());
+                item.put("fileType", doc.getFileType());
+                item.put("pageCount", doc.getPageCount());
+                item.put("chunkCount", doc.getChunkCount());
+                item.put("indexMethod", doc.getIndexMethod());
+                item.put("sliceSource", doc.getSliceSource());
+                item.put("status", doc.getStatus());
+                item.put("textLength", fullText.length());
+                item.put("excerptTruncated", fullText.length() > excerptLimit);
+                item.put("excerpt", excerpt);
+                item.put("metrics", contentMetrics(fullText));
+                if (!keywordList.isEmpty()) {
+                    item.put("keywordMatches", matchKeywords(fullText, keywordList));
+                }
+                documents.add(item);
+            }
+        }
+
+        Page<BizParseTask> taskPage = parseTaskMapper.selectPage(new Page<>(1, 50),
+                new LambdaQueryWrapper<BizParseTask>()
+                        .eq(BizParseTask::getProjectId, projectId)
+                        .orderByDesc(BizParseTask::getCreateTime)
+                        .orderByDesc(BizParseTask::getId));
+        List<Map<String, Object>> parseTasks = new ArrayList<>();
+        for (BizParseTask task : taskPage.getRecords()) {
+            Map<String, Object> item = new LinkedHashMap<>();
+            item.put("source", "PARSE_TASK");
+            item.put("taskId", task.getId());
+            item.put("fileName", task.getFileName());
+            item.put("fileType", task.getFileType());
+            item.put("status", task.getStatus());
+            item.put("parseMethod", task.getParseMethod());
+            item.put("parseRoute", task.getParseRoute());
+            item.put("docType", task.getDocType());
+            item.put("pageCount", task.getPageCount());
+            item.put("tableCount", task.getTableCount());
+            item.put("stampCount", task.getStampCount());
+            item.put("textLength", task.getTextLength());
+            item.put("confidence", task.getConfidence());
+            item.put("failReason", task.getFailReason());
+            item.put("finishTime", task.getFinishTime());
+            parseTasks.add(item);
+        }
+
+        Map<String, Object> body = new LinkedHashMap<>();
+        body.put("projectId", projectId);
+        body.put("projectName", project.getProjectName());
+        body.put("libraryCount", libs.size());
+        body.put("documentCount", documents.size());
+        body.put("parseTaskCount", parseTasks.size());
+        body.put("items", documents);
+        body.put("parseTasks", parseTasks);
+        if (documents.isEmpty() && parseTasks.isEmpty()) {
+            body.put("message", "未查询到项目资料库解析文本或解析任务；请先完成材料解析或知识库导入。");
+        }
+        return ResponseEntity.ok(body);
+    }
+
     /** 规则清单：按关键字/状态返回规则目录（分组平铺），供 Dify 选取审核规则。 */
     @GetMapping("/rules")
     public ResponseEntity<Object> rules(@RequestParam(required = false) String keyword,
@@ -344,6 +458,85 @@ public class DifyToolController {
         return ResponseEntity.ok(body);
     }
 
+    private static List<String> parseKeywords(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return List.of();
+        }
+        java.util.LinkedHashSet<String> keywords = new java.util.LinkedHashSet<>();
+        for (String token : raw.split("[,，;；\\r\\n]+")) {
+            String keyword = token == null ? "" : token.trim();
+            if (!keyword.isEmpty() && keyword.length() <= 40) {
+                keywords.add(keyword);
+            }
+            if (keywords.size() >= 20) {
+                break;
+            }
+        }
+        return List.copyOf(keywords);
+    }
+
+    private static Map<String, Object> contentMetrics(String text) {
+        String normalized = text == null ? "" : text.replaceAll("\\s+", "");
+        String[] segments = text == null ? new String[0]
+                : text.split("[\\r\\n。！？!?；;]+");
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        int sentenceCount = 0;
+        int eligibleLength = 0;
+        for (String segment : segments) {
+            String sentence = segment.replaceAll("\\s+", "").trim();
+            if (sentence.length() < 20) {
+                continue;
+            }
+            sentenceCount++;
+            eligibleLength += sentence.length();
+            counts.merge(sentence, 1, Integer::sum);
+        }
+        int duplicatedLength = 0;
+        for (Map.Entry<String, Integer> entry : counts.entrySet()) {
+            if (entry.getValue() > 1) {
+                duplicatedLength += entry.getKey().length() * (entry.getValue() - 1);
+            }
+        }
+        double duplicateRatio = eligibleLength == 0 ? 0D
+                : Math.round(duplicatedLength * 10000D / eligibleLength) / 10000D;
+
+        Map<String, Object> metrics = new LinkedHashMap<>();
+        metrics.put("charCount", normalized.length());
+        metrics.put("sentenceCount", sentenceCount);
+        metrics.put("duplicateSentenceRatio", duplicateRatio);
+        return metrics;
+    }
+
+    private static List<Map<String, Object>> matchKeywords(String text, List<String> keywords) {
+        List<Map<String, Object>> matches = new ArrayList<>();
+        String source = text == null ? "" : text;
+        for (String keyword : keywords) {
+            int count = 0;
+            int cursor = 0;
+            List<String> snippets = new ArrayList<>();
+            while (true) {
+                int pos = source.indexOf(keyword, cursor);
+                if (pos < 0) {
+                    break;
+                }
+                count++;
+                if (snippets.size() < 2) {
+                    int start = Math.max(0, pos - 50);
+                    int end = Math.min(source.length(), pos + keyword.length() + 70);
+                    snippets.add(source.substring(start, end).replaceAll("\\s+", " ").trim());
+                }
+                cursor = pos + keyword.length();
+            }
+            Map<String, Object> match = new LinkedHashMap<>();
+            match.put("keyword", keyword);
+            match.put("found", count > 0);
+            match.put("count", count);
+            match.put("snippets", snippets);
+            matches.add(match);
+        }
+        return matches;
+    }
+
     /** 令牌校验：未配置返回 503，令牌不符返回 401；通过返回 null。 */
     private ResponseEntity<Object> authorize(String tokenHeader, String authorization) {
         DifyConfig config = configProvider.current();
@@ -381,7 +574,7 @@ public class DifyToolController {
                   "info": {
                     "title": "专项债券审核平台 · Dify 工具",
                     "description": "供 Dify 自定义工具导入的只读接口，请求头需携带 X-Dify-Tool-Token。",
-                    "version": "1.1.0"
+                    "version": "1.2.0"
                   },
                   "servers": [{ "url": "%s" }],
                   "components": {
@@ -418,7 +611,8 @@ public class DifyToolController {
                                   "projectType": { "type": "string" },
                                   "fundField": { "type": "string" },
                                   "applyAmount": { "type": "number" },
-                                  "maturity": { "type": "integer" }
+                                  "materialCompleteness": { "type": ["integer", "null"] },
+                                  "bondTerm": { "type": ["string", "null"] }
                                 } } }
                               }
                             } } }
@@ -559,6 +753,45 @@ public class DifyToolController {
                                   "requiredFlag": { "type": "integer" },
                                   "uploadedFlag": { "type": "integer" }
                                 } } }
+                              }
+                            } } }
+                          },
+                          "404": { "description": "项目不存在" }
+                        }
+                      }
+                    },
+                    "/api/dify/tools/projects/{projectId}/parsed-files": {
+                      "get": {
+                        "operationId": "projectParsedFiles",
+                        "summary": "项目文件解析结果",
+                        "description": "返回项目资料库中的真实解析文本摘要，以及文档解析任务状态、页数、切片数和印章数。",
+                        "parameters": [
+                          { "name": "projectId", "in": "path", "required": true, "schema": { "type": "integer" } },
+                          { "name": "excerptChars", "in": "query", "required": false, "schema": { "type": "integer", "default": 800, "minimum": 0, "maximum": 4000 }, "description": "每份解析文本摘要的最大字符数" },
+                          { "name": "keywords", "in": "query", "required": false, "schema": { "type": "string" }, "description": "逗号分隔的合规关键词；返回命中次数与上下文片段，最多 20 个" }
+                        ],
+                        "responses": {
+                          "200": {
+                            "description": "文件解析结果",
+                            "content": { "application/json": { "schema": {
+                              "type": "object",
+                              "properties": {
+                                "projectId": { "type": "integer" },
+                                "projectName": { "type": "string" },
+                                "libraryCount": { "type": "integer" },
+                                "documentCount": { "type": "integer" },
+                                "parseTaskCount": { "type": "integer" },
+                                "items": { "type": "array", "items": { "type": "object", "properties": {
+                                  "source": { "type": "string" },
+                                  "docId": { "type": "integer" },
+                                  "fileName": { "type": "string" },
+                                  "pageCount": { "type": "integer" },
+                                  "chunkCount": { "type": "integer" },
+                                  "status": { "type": "string" },
+                                  "textLength": { "type": "integer" },
+                                  "excerpt": { "type": "string" }
+                                } } },
+                                "parseTasks": { "type": "array", "items": { "type": "object" } }
                               }
                             } } }
                           },

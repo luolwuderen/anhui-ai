@@ -111,7 +111,9 @@
               <td class="num">{{ amountText(row.totalInvest) }}</td>
               <td class="num">{{ amountText(row.applyAmount) }}</td>
               <td>
-                <span class="tag" :class="maturityTag(row.maturity)">{{ row.maturity ?? 0 }}%</span>
+                <span class="tag" :class="completenessTag(row.materialCompleteness)">
+                  {{ completenessText(row.materialCompleteness) }}
+                </span>
               </td>
               <td class="rx-pr">
                 <div class="rx-pcell" :class="progressClass(row)">
@@ -306,8 +308,12 @@ function resultTag(status?: string) {
   return 'gray'
 }
 
-function maturityTag(maturity?: number) {
-  const value = maturity ?? 0
+function completenessText(value?: number | null) {
+  return value === null || value === undefined ? '未登记' : `${value}%`
+}
+
+function completenessTag(value?: number | null) {
+  if (value === null || value === undefined) return 'gray'
   if (value >= 80) return 'green'
   if (value >= 50) return 'amber'
   return 'red'

@@ -15,6 +15,9 @@ import cn.com.css.common.api.Result;
 import cn.com.css.system.audit.annotation.AuditLog;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -27,6 +30,8 @@ import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 
 @RestController
@@ -91,6 +96,17 @@ public class IndicatorController {
         return Result.ok();
     }
 
+    @GetMapping("/import/template")
+    @PreAuthorize("hasAuthority('indicator:import')")
+    public ResponseEntity<byte[]> importTemplate() {
+        String fileName = URLEncoder.encode("指标导入模板.xlsx", StandardCharsets.UTF_8).replace("+", "%20");
+        return ResponseEntity.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION, "attachment; filename*=UTF-8''" + fileName)
+                .contentType(MediaType.parseMediaType(
+                        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                .body(indicatorService.importTemplate());
+    }
+
     @PostMapping("/import/preview")
     @AuditLog(module = "指标库", action = "解析指标导入文件")
     @PreAuthorize("hasAuthority('indicator:import')")
@@ -110,5 +126,13 @@ public class IndicatorController {
     public Result<IndicatorTestResultVO> test(@PathVariable Long id,
                                               @RequestBody(required = false) IndicatorTestRequest request) {
         return Result.ok(indicatorService.test(id, request));
+    }
+
+    @PostMapping(value = "/{id}/test-file", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @AuditLog(module = "指标库", action = "上传本地材料试提取")
+    @PreAuthorize("hasAuthority('indicator:test')")
+    public Result<IndicatorTestResultVO> testFile(@PathVariable Long id,
+                                                  @RequestParam("file") MultipartFile file) {
+        return Result.ok(indicatorService.testUpload(id, file));
     }
 }

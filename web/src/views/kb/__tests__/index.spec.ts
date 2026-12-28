@@ -75,6 +75,26 @@ const libs = [
     status: 'ENABLED',
     fileCount: 54,
     chunkCount: 6600
+  },
+  {
+    id: 4,
+    name: '城东产业园区基础设施项目资料库',
+    type: '项目',
+    scope: 'PROJECT',
+    parentId: 3,
+    status: 'ENABLED',
+    fileCount: 12,
+    chunkCount: 1200
+  },
+  {
+    id: 5,
+    name: '典型案例库',
+    type: '案例',
+    scope: 'GLOBAL',
+    parentId: 0,
+    status: 'ENABLED',
+    fileCount: 68,
+    chunkCount: 2200
   }
 ]
 
@@ -204,17 +224,46 @@ const mountPage = () =>
   mount(KbPage, { global: { directives: { perm: () => undefined } } })
 
 describe('知识库管理页', () => {
-  it('展示知识库列表、统计与文件', async () => {
+  it('以树形层级展示知识库、统计与文件', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    expect(wrapper.findAll('.kb-sub')).toHaveLength(4)
+    const rows = wrapper.findAll('.kb-sub')
+    expect(rows).toHaveLength(6)
     expect(wrapper.text()).toContain('专项债券政策法规库')
     expect(wrapper.text()).toContain('财政评审标准库')
-    await wrapper.findAll('.kb-sub')[1].trigger('click')
+    expect(wrapper.text()).toContain('城东产业园区基础设施项目资料库')
+    expect(wrapper.find('.kb-all').text()).toContain('4 个库')
+
+    const names = rows.map((row) => row.find('.t').text())
+    expect(names.indexOf('典型案例库')).toBeLessThan(names.indexOf('项目知识库'))
+
+    const parentRow = rows[4]
+    expect(parentRow.text()).toContain('项目知识库')
+    expect(parentRow.text()).toContain('1 个库')
+    expect(parentRow.find('.kb-guides').exists()).toBe(true)
+
+    const childRow = rows[5]
+    expect(childRow.text()).toContain('12 文件')
+    expect(childRow.findAll('.kb-guide')).toHaveLength(2)
+    expect(childRow.find('.kb-guide-h').exists()).toBe(true)
+
+    await rows[1].trigger('click')
     await flushPromises()
     expect(wrapper.findAll('tbody tr')).toHaveLength(2)
     expect(wrapper.text()).toContain('待入库')
+  })
+
+  it('隐藏库切片配置、切片策略和检索缓存入口', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    await wrapper.findAll('.kb-sub')[1].trigger('click')
+    await flushPromises()
+
+    const actions = wrapper.findAll('.kb-mops .btn').map((button) => button.text())
+    expect(actions.some((text) => text.includes('库切片配置'))).toBe(false)
+    expect(actions.some((text) => text.includes('切片策略'))).toBe(false)
+    expect(actions.some((text) => text.includes('检索缓存'))).toBe(false)
   })
 
   it('检索测试返回文件、页码、章节与高亮片段', async () => {
@@ -317,7 +366,7 @@ describe('知识库管理页', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    await wrapper.findAll('.kb-mops .btn').find((btn) => btn.text() === '切片策略')!.trigger('click')
+    await (wrapper.vm as any).openStrategy()
     await flushPromises()
 
     expect(mocks.fetchSliceStrategy).toHaveBeenCalledTimes(1)
@@ -331,7 +380,7 @@ describe('知识库管理页', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    await wrapper.findAll('.kb-mops .btn').find((btn) => btn.text() === '切片策略')!.trigger('click')
+    await (wrapper.vm as any).openStrategy()
     await flushPromises()
     await wrapper.find('.slice-source select').setValue('11')
     await wrapper.find('.slice-source .btn').trigger('click')
@@ -356,7 +405,7 @@ describe('知识库管理页', () => {
 
     await wrapper.findAll('.kb-sub')[1].trigger('click')
     await flushPromises()
-    await wrapper.findAll('.kb-mops .btn').find((btn) => btn.text() === '切片策略')!.trigger('click')
+    await (wrapper.vm as any).openStrategy()
     await flushPromises()
 
     await wrapper.find('.slice-reindex .btn').trigger('click')
@@ -372,7 +421,7 @@ describe('知识库管理页', () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    await wrapper.findAll('.kb-mops .btn')[3].trigger('click')
+    await (wrapper.vm as any).openCache()
     await flushPromises()
 
     expect(mocks.fetchSearchCacheStats).toHaveBeenCalledTimes(1)

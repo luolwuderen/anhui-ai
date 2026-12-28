@@ -25,17 +25,25 @@ public final class WorkflowNodeTypes {
     public static final String OUTPUT = "output";
     public static final String SUBFLOW = "subflow";
     public static final String DIFY = "dify";
+    /** 通用集成/转换节点，能力与 Dify 常用节点对齐。 */
+    public static final String HTTP = "http";
+    public static final String TEMPLATE = "template";
+    public static final String AGGREGATOR = "aggregator";
+    public static final String ASSIGNER = "assigner";
+    public static final String LIST_OPERATOR = "listop";
 
     /** 业务节点：由节点处理器执行，引擎只负责调度。 */
     public static final Set<String> BUSINESS = Set.of(
-            INPUT, FILE, FORMAT, OCR, PARSE, KB, RAG, RAG_QUERY, EXTRACT, AI, RULE, EXPERT, AGG, OUTPUT, DIFY);
+            INPUT, FILE, FORMAT, OCR, PARSE, KB, RAG, RAG_QUERY, EXTRACT, AI, RULE, EXPERT, AGG, OUTPUT, DIFY,
+            HTTP, TEMPLATE, AGGREGATOR, ASSIGNER, LIST_OPERATOR);
 
     /** 控制节点：由引擎直接执行。 */
     public static final Set<String> CONTROL = Set.of(COND, FORK, SUBFLOW);
 
     public static final Set<String> ALL = Set.of(
             INPUT, FILE, FORMAT, OCR, PARSE, KB, RAG, RAG_QUERY, EXTRACT, AI, RULE, EXPERT,
-            COND, FORK, AGG, OUTPUT, SUBFLOW, DIFY);
+            COND, FORK, AGG, OUTPUT, SUBFLOW, DIFY,
+            HTTP, TEMPLATE, AGGREGATOR, ASSIGNER, LIST_OPERATOR);
 
     private WorkflowNodeTypes() {
     }

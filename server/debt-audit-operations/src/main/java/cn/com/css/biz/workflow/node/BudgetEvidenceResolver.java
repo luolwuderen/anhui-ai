@@ -49,6 +49,7 @@ public class BudgetEvidenceResolver {
             return vars;
         }
         if (rows == null || rows.isEmpty()) {
+            vars.put("BUD_ISSUE_STEP_APPLICABLE" + SUFFIX, 0);
             return vars;
         }
 
@@ -63,9 +64,14 @@ public class BudgetEvidenceResolver {
         List<String> problems = new ArrayList<>();
         List<String> yearSummaries = new ArrayList<>();
 
-        boolean incomeCostComplete = true;
-        boolean balanceComplete = true;
+        boolean incomeCostMissing = false;
+        boolean incomeCostInvalid = false;
+        boolean balanceMissing = false;
+        boolean balanceInvalid = false;
         boolean coverageComplete = true;
+        boolean bondDataPresent = false;
+        boolean issueStepOk = true;
+        BigDecimal issueStep = decimalParam("review.apply_amount.step_wan", new BigDecimal("100"));
 
         for (BizProjectBudget row : rows) {
             income = add(income, row.getOperatingIncome());
@@ -76,18 +82,29 @@ public class BudgetEvidenceResolver {
             bondInterest = add(bondInterest, row.getBondInterestAmount());
             marketRepay = add(marketRepay, row.getMarketRepayAmount());
 
-            if (row.getOperatingIncome() == null || row.getOperatingCost() == null
-                    || row.getOperatingIncome().compareTo(BigDecimal.ZERO) <= 0
+            if (row.getOperatingIncome() == null || row.getOperatingCost() == null) {
+                incomeCostMissing = true;
+                problems.add(nullToUnknown(row.getBudgetYear()) + "年度收入或成本缺失");
+            } else if (row.getOperatingIncome().compareTo(BigDecimal.ZERO) <= 0
                     || row.getOperatingCost().compareTo(BigDecimal.ZERO) <= 0) {
-                incomeCostComplete = false;
-                problems.add(nullToUnknown(row.getBudgetYear()) + "年度收入或成本缺失/非正");
+                incomeCostInvalid = true;
+                problems.add(nullToUnknown(row.getBudgetYear()) + "年度仅有收入或成本，或金额非正");
             }
             if (row.getCumulativeBalance() == null) {
-                balanceComplete = false;
+                balanceMissing = true;
                 problems.add(nullToUnknown(row.getBudgetYear()) + "年度累计现金结存缺失");
             } else if (row.getCumulativeBalance().compareTo(BigDecimal.ZERO) < 0) {
-                balanceComplete = false;
+                balanceInvalid = true;
                 problems.add(nullToUnknown(row.getBudgetYear()) + "年度累计现金结存为负");
+            }
+            if (row.getBondFinancingAmount() != null || row.getBondRepayAmount() != null) {
+                bondDataPresent = true;
+            }
+            if (row.getBondFinancingAmount() != null
+                    && row.getBondFinancingAmount().remainder(issueStep).compareTo(BigDecimal.ZERO) != 0) {
+                issueStepOk = false;
+                problems.add(nullToUnknown(row.getBudgetYear()) + "年度债券发行金额不满足"
+                        + issueStep.stripTrailingZeros().toPlainString() + "万元整数倍");
             }
 
             BigDecimal coverage = resolveCoverage(row);
@@ -115,24 +132,30 @@ public class BudgetEvidenceResolver {
 
         BigDecimal totalFinancing = bondFinancing.add(marketFinancing);
         BigDecimal investAmount = readInvestAmount(projectId);
+        boolean investPresent = investAmount != null;
+        boolean investPositive = investPresent && investAmount.compareTo(BigDecimal.ZERO) > 0;
         boolean investMatch = true;
-        if (investAmount != null && investAmount.compareTo(BigDecimal.ZERO) > 0) {
+        if (investPositive) {
             investMatch = totalFinancing.compareTo(investAmount) >= 0
                     || comparableEqual(totalFinancing, investAmount);
             if (!investMatch) {
                 problems.add("融资合计 " + money(totalFinancing) + " 小于项目总投资 " + money(investAmount));
             }
+        } else if (investPresent) {
+            problems.add("项目总投资为0或无效");
         }
 
         BigDecimal threshold = decimalParam("review.coverage.min_ratio", new BigDecimal("1.20"));
         boolean coverageOk = coverageComplete && minCoverage != null
-                && minCoverage.compareTo(threshold) >= 0;
-        if (coverageComplete && !coverageOk) {
-            problems.add("最低年度本息覆盖倍数 " + scale(minCoverage) + " 低于 " + threshold);
+                && minCoverage.compareTo(threshold) > 0;
+        if (coverageComplete && minCoverage != null && !coverageOk) {
+            problems.add("最低年度本息覆盖倍数 " + scale(minCoverage) + " 未大于 " + threshold);
         }
 
-        boolean allOk = incomeCostComplete && balanceComplete && bondBalanceOk && marketBalanceOk
-                && investMatch && coverageOk;
+        boolean requiredDataComplete = !incomeCostMissing && !balanceMissing
+                && bondDataPresent && investPresent;
+        boolean numericOk = !incomeCostInvalid && !balanceInvalid && bondBalanceOk
+                && marketBalanceOk && investPositive && investMatch && issueStepOk;
 
         vars.put("BUD_READY" + SUFFIX, 1);
         vars.put("BUD_YEAR_COUNT" + SUFFIX, rows.size());
@@ -144,14 +167,25 @@ public class BudgetEvidenceResolver {
         vars.put("BUD_MARKET_REPAY_TOTAL" + SUFFIX, scale(marketRepay));
         vars.put("BUD_BOND_BALANCE_OK" + SUFFIX, bondBalanceOk ? 1 : 0);
         vars.put("BUD_MARKET_BALANCE_OK" + SUFFIX, marketBalanceOk ? 1 : 0);
-        vars.put("BUD_INCOME_COST_COMPLETE" + SUFFIX, incomeCostComplete ? 1 : 0);
-        vars.put("BUD_CASH_BALANCE_OK" + SUFFIX, balanceComplete ? 1 : 0);
-        vars.put("BUD_FINANCING_INVEST_OK" + SUFFIX, investMatch ? 1 : 0);
+        vars.put("BUD_INCOME_COST_COMPLETE" + SUFFIX,
+                (!incomeCostMissing && !incomeCostInvalid) ? 1 : 0);
+        vars.put("BUD_CASH_BALANCE_OK" + SUFFIX,
+                (!balanceMissing && !balanceInvalid) ? 1 : 0);
+        vars.put("BUD_FINANCING_INVEST_OK" + SUFFIX, (investPositive && investMatch) ? 1 : 0);
+        vars.put("BUD_ISSUE_STEP_APPLICABLE" + SUFFIX, bondDataPresent ? 1 : 0);
+        if (bondDataPresent) {
+            vars.put("BUD_ISSUE_STEP_OK" + SUFFIX, issueStepOk ? 1 : 0);
+        }
         if (minCoverage != null) {
             vars.put("BUD_COVERAGE_RATIO" + SUFFIX, scale(minCoverage));
+        }
+        if (coverageComplete && minCoverage != null) {
             vars.put("BUD_COVERAGE_OK" + SUFFIX, coverageOk ? 1 : 0);
         }
-        vars.put("BUD_OK" + SUFFIX, allOk ? 1 : 0);
+        // 缺字段属于“依据不足”，不下发 BUD_OK；字段齐全后的数值异常才明确判不通过。
+        if (requiredDataComplete) {
+            vars.put("BUD_OK" + SUFFIX, numericOk ? 1 : 0);
+        }
         String detail = String.join("\n", yearSummaries);
         if (!problems.isEmpty()) {
             detail += "\n问题：" + String.join("；", problems);
@@ -164,7 +198,8 @@ public class BudgetEvidenceResolver {
         if (row.getCoverageRatio() != null) {
             return row.getCoverageRatio();
         }
-        BigDecimal debtService = add(row.getBondRepayAmount(), row.getBondInterestAmount())
+        BigDecimal debtService = nullToZero(row.getBondRepayAmount())
+                .add(nullToZero(row.getBondInterestAmount()))
                 .add(nullToZero(row.getMarketRepayAmount()));
         if (debtService.compareTo(BigDecimal.ZERO) <= 0
                 || row.getOperatingIncome() == null || row.getOperatingCost() == null) {

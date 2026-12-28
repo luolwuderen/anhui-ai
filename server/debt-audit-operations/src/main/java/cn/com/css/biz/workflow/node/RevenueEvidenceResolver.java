@@ -92,41 +92,60 @@ public class RevenueEvidenceResolver {
         List<Assessment> assessments = new ArrayList<>();
 
         for (RevenueType type : TYPES) {
-            BizProjectRevenueDetail detail = latest(details, type.type());
-            if (detail == null) {
+            List<BizProjectRevenueDetail> typeDetails = details.stream()
+                    .filter(d -> type.type().equalsIgnoreCase(d.getIncomeType()))
+                    .sorted(Comparator.comparing((BizProjectRevenueDetail d) ->
+                                    d.getIncomeYear() == null ? "" : d.getIncomeYear())
+                            .thenComparing(d -> d.getId() == null ? 0L : d.getId()))
+                    .toList();
+            if (typeDetails.isEmpty()) {
                 continue;
             }
             vars.put("REV" + type.index() + "_PRESENT" + SUFFIX, 1);
-            List<String> messages = new ArrayList<>();
-            BizRevenueBenchmark benchmark = findBenchmark(type, detail, benchmarks, project);
-            Evaluator evaluator = new Evaluator(type, detail, benchmark, tolerance, project);
-            Integer ok = evaluator.evaluate(messages);
-            String keyPrefix = "REV" + type.index();
-            if (ok != null) {
-                vars.put(keyPrefix + "_OK" + SUFFIX, ok);
+
+            List<String> rowSummaries = new ArrayList<>();
+            boolean anyFail = false;
+            boolean allPass = true;
+            for (BizProjectRevenueDetail detail : typeDetails) {
+                List<String> messages = new ArrayList<>();
+                BizRevenueBenchmark benchmark = findBenchmark(type, detail, benchmarks, project);
+                Evaluator evaluator = new Evaluator(type, detail, benchmark, tolerance, project);
+                Integer ok = evaluator.evaluate(messages);
+                String rowLabel = revenueRowLabel(detail);
+                rowSummaries.add(rowLabel + "：" + String.join("；", messages));
+                assessments.add(new Assessment(type, detail, benchmark, ok,
+                        evaluator.isInvalidBasis(), messages));
+                if (Integer.valueOf(0).equals(ok)) {
+                    anyFail = true;
+                }
+                if (!Integer.valueOf(1).equals(ok)) {
+                    allPass = false;
+                }
             }
-            vars.put(keyPrefix + "_DETAIL" + SUFFIX, String.join("；", messages));
+
+            Integer aggregateOk;
+            if (anyFail) {
+                aggregateOk = 0;
+            } else if (allPass) {
+                aggregateOk = 1;
+            } else {
+                aggregateOk = null;
+            }
+            String keyPrefix = "REV" + type.index();
+            if (aggregateOk != null) {
+                vars.put(keyPrefix + "_OK" + SUFFIX, aggregateOk);
+            }
+            String detailText = String.join(" | ", rowSummaries);
+            vars.put(keyPrefix + "_DETAIL" + SUFFIX, detailText);
             // RuleNodeHandler 根据 REV01_* 变量的序号查找 REV_DETAIL_01@REV。
-            vars.put("REV_DETAIL_" + type.index() + SUFFIX,
-                    type.name() + "：" + String.join("；", messages));
-            assessments.add(new Assessment(type, detail, benchmark, ok, evaluator.isInvalidBasis(), messages));
+            vars.put("REV_DETAIL_" + type.index() + SUFFIX, type.name() + "：" + detailText);
         }
 
         resolveMainRevenueRatio(assessments, vars);
         resolveBasisCompleteness(assessments, vars);
-        resolveSpecialApproval(assessments, vars);
+        resolveSpecialApproval(details, vars);
         resolveParameterLimits(assessments, vars);
         return vars;
-    }
-
-    private BizProjectRevenueDetail latest(List<BizProjectRevenueDetail> rows, String type) {
-        return rows.stream()
-                .filter((BizProjectRevenueDetail r) -> type.equalsIgnoreCase(r.getIncomeType()))
-                .max(Comparator.comparing((BizProjectRevenueDetail r) ->
-                                r.getIncomeYear() == null ? "" : r.getIncomeYear())
-                        .thenComparing((BizProjectRevenueDetail r) ->
-                                r.getId() == null ? 0L : r.getId()))
-                .orElse(null);
     }
 
     private BizRevenueBenchmark findBenchmark(RevenueType type, BizProjectRevenueDetail detail,
@@ -186,22 +205,41 @@ public class RevenueEvidenceResolver {
     }
 
     /**
-     * 主营收入占比：当前收入明细未维护“主营/其他”标识，先用年收入最大的收入类型占全部明细收入比例。
-     * 该口径已写入明细，业务确认分类映射后可替换为按投向领域配置的主营类型集合。
+     * 主营收入占比：当前收入明细未维护“主营/其他”标识，先按同一年度汇总各细分类型，
+     * 以年收入最大的收入大类占全部收入比例作为可执行的近似口径。
      */
     private void resolveMainRevenueRatio(List<Assessment> assessments, Map<String, Object> vars) {
-        BigDecimal total = BigDecimal.ZERO;
-        BigDecimal max = BigDecimal.ZERO;
-        String mainType = null;
+        String targetYear = assessments.stream()
+                .map(a -> a.detail().getIncomeYear())
+                .filter(y -> !isBlank(y))
+                .max(String::compareTo)
+                .orElse(null);
+
+        Map<String, BigDecimal> incomeByType = new LinkedHashMap<>();
         for (Assessment a : assessments) {
-            BigDecimal income = a.detail().getAnnualIncome();
+            BizProjectRevenueDetail detail = a.detail();
+            BigDecimal income = detail.getAnnualIncome();
             if (income == null || income.signum() <= 0) {
                 continue;
             }
+            if (targetYear != null && !targetYear.equals(detail.getIncomeYear())) {
+                continue;
+            }
+            incomeByType.merge(a.type().name(), income, BigDecimal::add);
+        }
+        if (incomeByType.isEmpty()) {
+            return;
+        }
+
+        BigDecimal total = BigDecimal.ZERO;
+        BigDecimal max = BigDecimal.ZERO;
+        String mainType = null;
+        for (Map.Entry<String, BigDecimal> entry : incomeByType.entrySet()) {
+            BigDecimal income = entry.getValue();
             total = total.add(income);
             if (income.compareTo(max) > 0) {
                 max = income;
-                mainType = a.type().name();
+                mainType = entry.getKey();
             }
         }
         if (total.signum() <= 0) {
@@ -213,8 +251,9 @@ public class RevenueEvidenceResolver {
         vars.put("REV_RATIO_READY" + SUFFIX, 1);
         vars.put("REV_RATIO_VALUE" + SUFFIX, ratio);
         vars.put("REV_RATIO_OK" + SUFFIX, ok ? 1 : 0);
-        vars.put("REV_DETAIL_RATIO" + SUFFIX, "按年收入最大类型（" + nullToEmpty(mainType)
-                + "）估算主营收入占比 " + percentText(ratio) + "%，阈值≥" + percentText(threshold)
+        vars.put("REV_DETAIL_RATIO" + SUFFIX, (targetYear == null ? "" : targetYear + "年度")
+                + "按收入大类汇总后，最大类型（" + nullToEmpty(mainType)
+                + "）占比 " + percentText(ratio) + "%，阈值≥" + percentText(threshold)
                 + "%；当前明细未维护主营/其他收入标识，结果为最大类占比口径");
     }
 
@@ -250,26 +289,26 @@ public class RevenueEvidenceResolver {
         vars.put("REV_DETAIL_BASIS" + SUFFIX, "全部已填报收入类型均维护定价依据；权威标准与基准数值以基准库为准");
     }
 
-    /** 土地、财政补贴等特别收入的批复/合同材料聚合。 */
-    private void resolveSpecialApproval(List<Assessment> assessments, Map<String, Object> vars) {
-        List<Assessment> special = assessments.stream()
-                .filter(a -> "LAND".equals(a.type().type()) || "SUBSIDY".equals(a.type().type()))
+    /** 土地、财政补贴、股权分成等特别收入的批复/合同材料聚合；按年度和细分类型逐行检查。 */
+    private void resolveSpecialApproval(List<BizProjectRevenueDetail> details, Map<String, Object> vars) {
+        List<BizProjectRevenueDetail> special = details.stream()
+                .filter(this::isSpecialRevenue)
                 .toList();
         if (special.isEmpty()) {
             vars.put("REV_SPECIAL_APPLICABLE" + SUFFIX, 0);
             vars.put("REV_SPECIAL_READY" + SUFFIX, 1);
             vars.put("REV_SPECIAL_OK" + SUFFIX, 1);
-            vars.put("REV_DETAIL_SPECIAL" + SUFFIX, "未填报土地出让或财政补贴等特别收入，专项批复校验不适用");
+            vars.put("REV_DETAIL_SPECIAL" + SUFFIX, "未填报土地出让、财政补贴或股权分成等特别收入，专项批复校验不适用");
             return;
         }
 
         List<String> invalid = new ArrayList<>();
         List<String> missing = new ArrayList<>();
         List<String> passed = new ArrayList<>();
-        for (Assessment a : special) {
-            String label = a.type().name();
-            Integer status = a.detail().getSpecialApprovalStatus();
-            String approvalRef = a.detail().getApprovalRef();
+        for (BizProjectRevenueDetail detail : special) {
+            String label = revenueRowLabel(detail);
+            Integer status = detail.getSpecialApprovalStatus();
+            String approvalRef = detail.getApprovalRef();
             if (Integer.valueOf(0).equals(status)) {
                 invalid.add(label + "（批复/合同缺失或描述不符）");
             } else if (Integer.valueOf(1).equals(status) && !isBlank(approvalRef)) {
@@ -293,6 +332,34 @@ public class RevenueEvidenceResolver {
         vars.put("REV_SPECIAL_READY" + SUFFIX, 1);
         vars.put("REV_SPECIAL_OK" + SUFFIX, 1);
         vars.put("REV_DETAIL_SPECIAL" + SUFFIX, "特别收入均登记批复/合同依据：" + String.join("、", passed));
+    }
+
+    private boolean isSpecialRevenue(BizProjectRevenueDetail detail) {
+        String type = detail.getIncomeType();
+        if (!isBlank(type)) {
+            String normalized = type.trim().toUpperCase(java.util.Locale.ROOT);
+            if (List.of("LAND", "SUBSIDY", "EQUITY_SHARE").contains(normalized)) {
+                return true;
+            }
+        }
+        return detail.getSpecialApprovalStatus() != null || !isBlank(detail.getApprovalRef());
+    }
+
+    private String revenueRowLabel(BizProjectRevenueDetail detail) {
+        String type = detail.getIncomeType();
+        String name = TYPES.stream()
+                .filter(t -> t.type().equalsIgnoreCase(type))
+                .map(RevenueType::name)
+                .findFirst()
+                .orElse(isBlank(type) ? "未命名收入" : type);
+        List<String> suffix = new ArrayList<>();
+        if (!isBlank(detail.getIncomeYear())) {
+            suffix.add(detail.getIncomeYear() + "年");
+        }
+        if (!isBlank(detail.getDimensionCode())) {
+            suffix.add(detail.getDimensionCode());
+        }
+        return suffix.isEmpty() ? name : name + "（" + String.join("·", suffix) + "）";
     }
 
     /** 使用率、单价、比例挂钩公式等参数依据与上限聚合。 */
@@ -331,8 +398,11 @@ public class RevenueEvidenceResolver {
             }
         }
         if (parameterCount == 0) {
+            vars.put("REV_PARAM_APPLICABLE" + SUFFIX, 0);
+            vars.put("REV_DETAIL_PARAM" + SUFFIX, "未识别到使用率、增长率、单价或比例挂钩参数");
             return;
         }
+        vars.put("REV_PARAM_APPLICABLE" + SUFFIX, 1);
         if (!violations.isEmpty()) {
             vars.put("REV_PARAM_READY" + SUFFIX, 1);
             vars.put("REV_PARAM_OK" + SUFFIX, 0);

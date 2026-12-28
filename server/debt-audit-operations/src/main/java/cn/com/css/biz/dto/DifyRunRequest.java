@@ -11,5 +11,9 @@ import java.util.Map;
 public class DifyRunRequest {
 
     private Long workflowId;
+    /** 内部任务桥接使用：业务关联类型；手工试运行可为空。 */
+    private String bizType;
+    /** 内部任务桥接使用：业务关联 ID。 */
+    private Long bizId;
     private Map<String, Object> inputs;
 }

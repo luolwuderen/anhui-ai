@@ -121,7 +121,7 @@ class ProjectKnowledgeIntegrationTest extends AbstractIntegrationTest {
     }
 
     private void insertProjectLib() {
-        jdbcTemplate.update("INSERT INTO biz_project (id, project_code, project_name, apply_amount, maturity, status) "
+        jdbcTemplate.update("INSERT INTO biz_project (id, project_code, project_name, apply_amount, material_completeness, status) "
                 + "VALUES (?,?,?,0,0,1) ON DUPLICATE KEY UPDATE project_name = VALUES(project_name)",
                 PROJECT_ID, "IT-990001", PROJECT_NAME);
         jdbcTemplate.update("INSERT INTO biz_kb_lib (name, parent_id, type, status, file_count, chunk_count, "

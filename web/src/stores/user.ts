@@ -8,6 +8,7 @@ interface MenuNode {
   type: string
   path?: string
   component?: string
+  perm?: string | string[] | null
   icon?: string
   sort?: number
   children?: MenuNode[]

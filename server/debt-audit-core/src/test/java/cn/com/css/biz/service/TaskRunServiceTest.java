@@ -177,8 +177,50 @@ class TaskRunServiceTest {
     }
 
     @Test
+    @DisplayName("事件增量入口只执行仍在清单内的指定项目，并保持任务项目总数")
+    void shouldCreateIncrementalRoundOnlyForScopedProjects() {
+        when(taskMapper.selectById(2L)).thenReturn(publishedTask(2L));
+        when(runMapper.selectLatest(2L)).thenReturn(completedRun(3));
+        when(taskProjectMapper.selectProjectIds(2L)).thenReturn(List.of(11L, 12L, 13L));
+        when(runMapper.selectMaxRound(2L)).thenReturn(3);
+
+        service.executeProjectsScheduled(2L, List.of(13L, 11L, 999L, 11L));
+
+        ArgumentCaptor<BizTaskRun> runCaptor = ArgumentCaptor.forClass(BizTaskRun.class);
+        verify(runMapper).insert(runCaptor.capture());
+        BizTaskRun savedRun = runCaptor.getValue();
+        assertThat(savedRun.getRoundNo()).isEqualTo(4);
+        assertThat(savedRun.getTotalCount()).isEqualTo(2);
+        assertThat(savedRun.getExecScope()).isEqualTo(BizTaskRun.SCOPE_INCREMENTAL);
+
+        ArgumentCaptor<BizTaskRunProject> rowCaptor = ArgumentCaptor.forClass(BizTaskRunProject.class);
+        verify(runProjectMapper, times(2)).insert(rowCaptor.capture());
+        assertThat(rowCaptor.getAllValues())
+                .extracting(BizTaskRunProject::getProjectId)
+                .containsExactly(13L, 11L);
+
+        ArgumentCaptor<BizTask> taskCaptor = ArgumentCaptor.forClass(BizTask.class);
+        verify(taskMapper).updateById(taskCaptor.capture());
+        assertThat(taskCaptor.getValue().getProjectCount()).isEqualTo(3);
+        verify(worker).run(savedRun.getId());
+    }
+
+    @Test
+    @DisplayName("增量项目均已移出清单时拒绝创建空轮次")
+    void shouldRejectIncrementalRoundWhenNoBoundProject() {
+        when(taskMapper.selectById(2L)).thenReturn(publishedTask(2L));
+        when(taskProjectMapper.selectProjectIds(2L)).thenReturn(List.of(11L));
+
+        assertThatThrownBy(() -> service.executeProjectsScheduled(2L, List.of(999L)))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("已不在任务清单");
+        verify(runMapper, never()).insert(any(BizTaskRun.class));
+    }
+
+    @Test
     @DisplayName("任务未配置项目时拒绝执行")
-    void shouldRejectExecuteWhenNoProject() {        when(taskService.requireAccessible(2L)).thenReturn(publishedTask(2L));
+    void shouldRejectExecuteWhenNoProject() {
+        when(taskService.requireAccessible(2L)).thenReturn(publishedTask(2L));
         when(runMapper.selectLatest(2L)).thenReturn(completedRun(1));
         when(taskProjectMapper.selectProjectIds(2L)).thenReturn(List.of());
 
@@ -344,14 +386,15 @@ class TaskRunServiceTest {
         assertThat(runCaptor.getValue().getEngine()).isEqualTo(BizTaskRun.ENGINE_WORKFLOW);
 
         ArgumentCaptor<BizTaskRunProject> rowCaptor = ArgumentCaptor.forClass(BizTaskRunProject.class);
-        verify(runProjectMapper, times(2)).updateById(rowCaptor.capture());
+        verify(runProjectMapper, times(4)).updateById(rowCaptor.capture());
         assertThat(rowCaptor.getAllValues())
-                .allSatisfy(row -> {
+                .anySatisfy(row -> {
                     assertThat(row.getStatus()).isEqualTo(BizTaskRunProject.STATUS_RUNNING);
-                    assertThat(row.getWorkflowRunId()).isNotNull();
+                    assertThat(row.getStartTime()).isNotNull();
                 });
         assertThat(rowCaptor.getAllValues())
                 .extracting(BizTaskRunProject::getWorkflowRunId)
+                .filteredOn(java.util.Objects::nonNull)
                 .containsExactly(77L, 78L);
         verify(worker, never()).run(any());
     }
@@ -408,9 +451,10 @@ class TaskRunServiceTest {
         assertThat(interrupted.getErrorMessage()).contains("执行队列已满");
 
         ArgumentCaptor<BizTaskRunProject> rowCaptor = ArgumentCaptor.forClass(BizTaskRunProject.class);
-        verify(runProjectMapper).updateById(rowCaptor.capture());
-        assertThat(rowCaptor.getValue().getErrorMessage()).contains("执行队列已满");
-        assertThat(rowCaptor.getValue().getStatus()).isEqualTo(BizTaskRunProject.STATUS_PENDING);
+        verify(runProjectMapper, times(2)).updateById(rowCaptor.capture());
+        BizTaskRunProject failedUpdate = rowCaptor.getValue();
+        assertThat(failedUpdate.getErrorMessage()).contains("执行队列已满");
+        assertThat(failedUpdate.getStatus()).isEqualTo(BizTaskRunProject.STATUS_PENDING);
     }
 
     @Test

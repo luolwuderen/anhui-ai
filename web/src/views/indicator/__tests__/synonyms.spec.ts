@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   fetchSynonymPage: vi.fn(),
   fetchSynonymStats: vi.fn(),
-  fetchIndicatorOptions: vi.fn(),
+  fetchAvailableIndicatorOptions: vi.fn(),
   createSynonym: vi.fn(),
   updateSynonym: vi.fn(),
   updateSynonymStatus: vi.fn(),
@@ -17,7 +17,7 @@ const mocks = vi.hoisted(() => ({
 vi.mock('@/api/indicator', () => ({
   fetchSynonymPage: mocks.fetchSynonymPage,
   fetchSynonymStats: mocks.fetchSynonymStats,
-  fetchIndicatorOptions: mocks.fetchIndicatorOptions,
+  fetchAvailableIndicatorOptions: mocks.fetchAvailableIndicatorOptions,
   createSynonym: mocks.createSynonym,
   updateSynonym: mocks.updateSynonym,
   updateSynonymStatus: mocks.updateSynonymStatus,
@@ -36,7 +36,7 @@ const records = [
     indicatorCode: 'IMPL-A04',
     indicatorName: '项目总投资',
     status: 'ENABLED',
-    operator: '李晨霞',
+    operator: '李晨霞（财政经办）',
     words: ['项目总投资', '总投资', '概算总投资', '总投资额', '工程总投资', '建设总投资']
   },
   {
@@ -60,9 +60,8 @@ beforeEach(() => {
   })
   mocks.fetchSynonymPage.mockResolvedValue({ total: 9, records })
   mocks.fetchSynonymStats.mockResolvedValue({ total: 9, enabled: 8, words: 31 })
-  mocks.fetchIndicatorOptions.mockResolvedValue([
-    { id: 11, code: 'IMPL-A04', name: '项目总投资', category: 'IMPL' },
-    { id: 12, code: 'FIN-B10', name: '本息覆盖倍数', category: 'FIN' }
+  mocks.fetchAvailableIndicatorOptions.mockResolvedValue([
+    { id: 13, code: 'IMPL-006', name: '项目收入描述', category: 'IMPL' }
   ])
   mocks.createSynonym.mockResolvedValue({})
   mocks.updateSynonym.mockResolvedValue({})
@@ -91,18 +90,62 @@ describe('指标同义词库页', () => {
     expect(wrapper.findAll('tbody tr')[0].text()).toContain('＋2')
     expect(wrapper.findAll('tbody tr')[0].text()).toContain('启用')
     expect(wrapper.findAll('tbody tr')[1].text()).toContain('停用')
+
+    const operatorCell = wrapper.findAll('tbody tr')[0].findAll('td')[5]
+    expect(operatorCell.text()).toBe('李晨霞')
+    expect(operatorCell.text()).not.toContain('财政经办')
   })
 
-  it('按关键字搜索回到首页并请求后端', async () => {
+  it('名称、编码、同义词条件分别传参，查询时回到第一页', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    await wrapper.find('input.search').setValue('总投资')
+    const inputs = wrapper.findAll('.syn-filter-control')
+    expect(inputs).toHaveLength(3)
+    await inputs[0].setValue('项目总投资')
+    await inputs[1].setValue('IMPL-003')
+    await inputs[2].setValue('概算')
+
+    await findButton(wrapper, '查询').trigger('click')
     await flushPromises()
 
     expect(mocks.fetchSynonymPage).toHaveBeenLastCalledWith(
-      expect.objectContaining({ pageNum: 1, keyword: '总投资' })
+      expect.objectContaining({
+        pageNum: 1,
+        indicatorName: '项目总投资',
+        indicatorCode: 'IMPL-003',
+        word: '概算'
+      })
     )
+  })
+
+  it('重置清空独立查询条件并重新请求第一页', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const inputs = wrapper.findAll('.syn-filter-control')
+    await inputs[0].setValue('项目总投资')
+    await inputs[1].setValue('IMPL-003')
+    await inputs[2].setValue('概算')
+    await wrapper.find('.syn-filter-status').setValue('ENABLED')
+
+    await findButton(wrapper, '重置').trigger('click')
+    await flushPromises()
+
+    const calls = mocks.fetchSynonymPage.mock.calls
+    const lastParams = calls[calls.length - 1]?.[0]
+    expect(lastParams).toEqual(
+      expect.objectContaining({
+        pageNum: 1,
+        indicatorName: undefined,
+        indicatorCode: undefined,
+        word: undefined,
+        status: undefined
+      })
+    )
+    expect((inputs[0].element as HTMLInputElement).value).toBe('')
+    expect((inputs[1].element as HTMLInputElement).value).toBe('')
+    expect((inputs[2].element as HTMLInputElement).value).toBe('')
   })
 
   it('新增词组录入同义词并保存', async () => {
@@ -110,6 +153,12 @@ describe('指标同义词库页', () => {
     await flushPromises()
 
     await findButton(wrapper, '新增词组').trigger('click')
+    await flushPromises()
+
+    const indicatorSelect = wrapper.find('.modal select')
+    const optionValues = indicatorSelect.findAll('option').map((option) => option.element.value)
+    expect(optionValues).toEqual(['13'])
+
     const wordInput = wrapper.find('.modal input[placeholder="输入同义词，回车添加"]')
     await wordInput.setValue('总投资额')
     await findButton(wrapper, '添加').trigger('click')
@@ -120,33 +169,47 @@ describe('指标同义词库页', () => {
     await findButton(wrapper, '保存配置').trigger('click')
     await flushPromises()
 
+    expect(mocks.fetchAvailableIndicatorOptions).toHaveBeenCalled()
     expect(mocks.createSynonym).toHaveBeenCalledWith(
-      expect.objectContaining({ indicatorId: 11, words: ['总投资额'], status: 'ENABLED' })
+      expect.objectContaining({ indicatorId: 13, words: ['总投资额'], status: 'ENABLED' })
     )
   })
 
-  it('同义词试算命中词组并展示归一结果', async () => {
-    mocks.trialSynonym.mockResolvedValue({
-      normalized: '本项目概算总投资401,328.44万元，本息覆盖倍数1.61。',
-      matched: true,
-      message: '已归一 2 个指标，可直接用于跨文档比对。',
-      hits: [
-        { word: '概算总投资', indicatorName: '项目总投资', indicatorCode: 'IMPL-A04', position: 4 },
-        { word: '本息覆盖倍数', indicatorName: '本息覆盖倍数', indicatorCode: 'FIN-B10', position: 20 }
-      ]
-    })
+  it('编辑时当前指标即使已在候选接口中被过滤，也会补回下拉并选中', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
-    await findButton(wrapper, '同义词试算').trigger('click')
-    await wrapper.find('.modal textarea').setValue('本项目概算总投资 401,328.44 万元，本息覆盖倍数 1.61。')
-    await findButton(wrapper, '开始试算').trigger('click')
+    const editAction = wrapper.findAll('tbody tr')[0]
+      .findAll('.syn-ops a')
+      .find((item: any) => item.text() === '编辑')
+    await editAction!.trigger('click')
     await flushPromises()
 
-    expect(mocks.trialSynonym).toHaveBeenCalled()
-    expect(wrapper.find('.modal').text()).toContain('概算总投资')
-    expect(wrapper.find('.modal').text()).toContain('IMPL-A04')
-    expect(wrapper.find('.modal').text()).toContain('已归一 2 个指标')
+    const select = wrapper.find('.modal select').element as HTMLSelectElement
+    const options = wrapper.find('.modal select').findAll('option')
+    expect(options.some((option) => option.text().includes('项目总投资（IMPL-A04）'))).toBe(true)
+    expect(select.value).toBe('11')
+  })
+
+  it('没有可配置指标时提示且不打开新增弹窗', async () => {
+    mocks.fetchAvailableIndicatorOptions.mockResolvedValue([])
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await findButton(wrapper, '新增词组').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('.modal-mask').exists()).toBe(false)
+    expect(mocks.toast).toHaveBeenCalledWith('所有指标均已配置同义词组', 'warn')
+  })
+
+  it('屏蔽同义词试算入口与弹窗', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.text()).not.toContain('同义词试算')
+    expect(wrapper.text()).not.toContain('开始试算')
+    expect(mocks.trialSynonym).not.toHaveBeenCalled()
   })
 
   it('列表停用操作调用状态接口', async () => {

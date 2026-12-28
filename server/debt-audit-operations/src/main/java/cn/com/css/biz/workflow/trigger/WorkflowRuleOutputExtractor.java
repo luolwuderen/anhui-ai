@@ -1,6 +1,7 @@
 package cn.com.css.biz.workflow.trigger;
 
 import cn.com.css.biz.dto.ExecutedRuleResult;
+import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -16,7 +17,8 @@ import java.util.Map;
  */
 final class WorkflowRuleOutputExtractor {
 
-    private static final int MAX_DEPTH = 5;
+    private static final int MAX_DEPTH = 6;
+    private static final ObjectMapper OBJECT_MAPPER = new ObjectMapper();
 
     private WorkflowRuleOutputExtractor() {
     }
@@ -74,6 +76,10 @@ final class WorkflowRuleOutputExtractor {
         if (node == null || depth > MAX_DEPTH) {
             return null;
         }
+        if (node instanceof String text) {
+            Object parsed = parseJsonText(text);
+            return parsed == null ? null : findRuleList(parsed, depth + 1);
+        }
         List<?> direct = ruleList(node);
         if (direct != null) {
             return direct;
@@ -83,8 +89,15 @@ final class WorkflowRuleOutputExtractor {
             if (map.get("rules") instanceof List<?> rules) {
                 return rules;
             }
+            if (map.get("rules_json") instanceof String rulesJson) {
+                List<?> parsedRules = parseRuleListJson(rulesJson);
+                if (parsedRules != null) {
+                    return parsedRules;
+                }
+            }
             // 优先常见业务字段，避免递归到 checks 等嵌套明细。
-            for (String key : List.of("items", "difyOutput", "output", "data", "outputs")) {
+            for (String key : List.of("items", "items_json", "difyOutput", "output", "output_json",
+                    "report_json", "data", "outputs", "outputs_json")) {
                 Object child = map.get(key);
                 List<?> found = findRuleList(child, depth + 1);
                 if (found != null) {
@@ -108,6 +121,26 @@ final class WorkflowRuleOutputExtractor {
             }
         }
         return null;
+    }
+
+    private static Object parseJsonText(String text) {
+        if (text == null) {
+            return null;
+        }
+        String trimmed = text.trim();
+        if (trimmed.length() < 2 || (trimmed.charAt(0) != '[' && trimmed.charAt(0) != '{')) {
+            return null;
+        }
+        try {
+            return OBJECT_MAPPER.readValue(trimmed, Object.class);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static List<?> parseRuleListJson(String text) {
+        Object parsed = parseJsonText(text);
+        return parsed instanceof List<?> list ? ruleList(list) : null;
     }
 
     private static List<?> ruleList(Object value) {

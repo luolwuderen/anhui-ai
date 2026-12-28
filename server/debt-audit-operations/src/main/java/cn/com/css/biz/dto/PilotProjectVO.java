@@ -15,7 +15,7 @@ public class PilotProjectVO {
     private String unit;
     private String projectType;
     private BigDecimal applyAmount;
-    private Integer maturity;
+    private Integer materialCompleteness;
     private Long runProjectId;
     private String status;
     private String riskLevel;

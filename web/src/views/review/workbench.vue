@@ -205,7 +205,7 @@
               </div>
               <div style="display: flex; gap: 6px; flex: none; margin-left: auto">
                 <button class="btn ghost small" @click="archiveId = detail.project.projectId">项目一户式</button>
-                <button class="btn ghost small" @click="toast('审核报告预览：终版报告在归档后生成')">预览审核报告</button>
+                <button class="btn ghost small rv-report-preview-btn" @click="openReportPreview">预览审核报告</button>
               </div>
             </div>
 
@@ -283,24 +283,24 @@
                         </span>
                       </span>
                     </div>
-                    <div class="ce-row">
-                      <span class="ce-lb">判定依据</span>
+                    <div v-if="elemVisible('BASIS')" class="ce-row">
+                      <span class="ce-lb">{{ elemLabel('BASIS') }}</span>
                       <span class="ce-vl">{{ item.basis || '—' }}</span>
                     </div>
-                    <div class="ce-row ce-row-loc">
-                      <span class="ce-lb">原文定位</span>
+                    <div v-if="elemVisible('LOC')" class="ce-row ce-row-loc">
+                      <span class="ce-lb">{{ elemLabel('LOC') }}</span>
                       <span class="ce-vl">
                         {{ item.locationFile || '—' }}
                         <span class="ce-loc-f">{{ item.locationField }}</span>
                         <span class="ce-loc-go" @click="toast(`已定位：${item.locationFile} ${item.locationField}`)">追溯 →</span>
                       </span>
                     </div>
-                    <div class="ce-row">
-                      <span class="ce-lb">研判提示</span>
+                    <div v-if="elemVisible('HINT')" class="ce-row">
+                      <span class="ce-lb">{{ elemLabel('HINT') }}</span>
                       <span class="ce-vl">{{ item.hint || '—' }}</span>
                     </div>
-                    <div class="ce-row">
-                      <span class="ce-lb">执行摘要</span>
+                    <div v-if="elemVisible('SUMMARY')" class="ce-row">
+                      <span class="ce-lb">{{ elemLabel('SUMMARY') }}</span>
                       <span class="ce-vl">{{ item.summary || '—' }}</span>
                     </div>
                   </div>
@@ -539,6 +539,28 @@
       </div>
     </div>
 
+    <!-- 审核报告预览 -->
+    <div v-if="reportViewer.open" class="rpt-mask rv-report-mask" @click.self="closeReportPreview">
+      <div class="rpt-drawer rv-report-drawer" role="dialog" aria-modal="true" aria-label="审核报告预览">
+        <div class="rpt-drawer-hd">
+          <div style="min-width: 0">
+            <div class="t">审核报告预览 — {{ detail?.project?.projectName || '' }}</div>
+            <div class="s rv-report-sub">{{ reportSubtitle }}</div>
+          </div>
+          <div class="rpt-x" title="关闭" @click="closeReportPreview">✕</div>
+        </div>
+        <div class="rpt-drawer-bd">
+          <div v-if="reportViewer.loading" class="rv-report-state">报告加载中…</div>
+          <div v-else-if="reportViewer.contentHtml" class="rv-report-content" v-html="reportViewer.contentHtml"></div>
+          <div v-else class="rv-report-state">暂无可预览的报告内容</div>
+        </div>
+        <div class="rpt-drawer-ft">
+          <span class="hint">{{ reportFooterHint }}</span>
+          <button class="dbtn primary" style="margin-left: auto" @click="closeReportPreview">关闭预览</button>
+        </div>
+      </div>
+    </div>
+
     <ProjectArchiveModal v-if="archiveId" :project-id="archiveId" @close="archiveId = null" />
   </div>
 </template>
@@ -550,6 +572,7 @@ import {
   confirmReviewItem,
   fetchReviewDetail,
   fetchReviewProjects,
+  fetchReviewReport,
   fetchReviewTasks,
   submitReview
 } from '@/api/review'
@@ -572,6 +595,17 @@ const loading = ref(false)
 const selected = ref<number[]>([])
 const detail = ref<any>(null)
 const archiveId = ref<number | null>(null)
+const reportViewer = reactive<{
+  open: boolean
+  loading: boolean
+  report: any | null
+  contentHtml: string
+}>({
+  open: false,
+  loading: false,
+  report: null,
+  contentHtml: ''
+})
 const draft = reactive<Record<number, Draft>>({})
 const itemFilter = ref('all')
 const sideTab = ref('docs')
@@ -604,6 +638,30 @@ const quickQuestions = ['总投资是多少', '为什么覆盖倍数偏低', '�
 const resultOptions = computed(() => dictItems(dicts.value, 'task_audit_result'))
 const itemResultOptions = computed(() => dictItems(dicts.value, 'task_audit_result'))
 const reviewResultOptions = computed(() => dictItems(dicts.value, 'task_review_result'))
+
+const defaultElemNames: Record<string, string> = {
+  BASIS: '判定依据',
+  LOC: '问题定位',
+  HINT: '规则提示信息',
+  SUMMARY: 'AI 分析摘要'
+}
+const conclusionElemMap = computed(() => {
+  const map = new Map<string, any>()
+  for (const elem of detail.value?.conclusionElems || []) {
+    map.set(elem.code, elem)
+  }
+  return map
+})
+
+function elemVisible(code: string) {
+  const elems = detail.value?.conclusionElems
+  // 兼容未返回要素配置的旧接口数据；新接口会显式返回当前可见要素集合。
+  return !Array.isArray(elems) || elems.some((elem: any) => elem.code === code)
+}
+
+function elemLabel(code: string) {
+  return conclusionElemMap.value.get(code)?.name || defaultElemNames[code] || code
+}
 
 function isReturnConclusion(result?: string) {
   return result === 'FAIL' || result === 'INSUFFICIENT'
@@ -740,6 +798,64 @@ const resultTag = (code?: string) => (code === 'PASS' ? 'green' : code === 'FAIL
 const amountText = (value?: number) => (value === null || value === undefined ? '—' : Number(value).toLocaleString('zh-CN'))
 const timeText = (value?: string) => (value ? String(value).replace('T', ' ').slice(0, 16) : '—')
 
+const reportStatusName = computed(() => {
+  const status = reportViewer.report?.status
+  return status ? dictLabel(dicts.value, 'report_status', status) || status : ''
+})
+const reportSubtitle = computed(() => {
+  if (reportViewer.loading && !reportViewer.report) return '正在加载报告正文…'
+  const report = reportViewer.report
+  if (!report) return '报告生成后可在此预览'
+  return [
+    report.reportNo ? `报告编号 ${report.reportNo}` : '',
+    reportStatusName.value,
+    report.generatedTime ? `生成时间 ${timeText(report.generatedTime)}` : ''
+  ].filter(Boolean).join(' · ')
+})
+const reportFooterHint = computed(() => {
+  if (reportViewer.report?.status === 'DRAFT') {
+    return '初稿按当前审核数据实时生成；提交复核结论后生成终稿。'
+  }
+  if (reportViewer.report?.status === 'FINAL') {
+    return '终稿报告；归档、下载和批注请前往「报告管理」。'
+  }
+  if (reportViewer.report?.status === 'ARCHIVED') {
+    return '报告已归档；下载和批注请前往「报告管理」。'
+  }
+  return '报告内容由系统按审核数据与模板动态生成。'
+})
+
+async function openReportPreview() {
+  const runProjectId = detail.value?.project?.runProjectId
+  if (!runProjectId) {
+    toast('请先打开需要预览的复核项目', 'warn')
+    return
+  }
+  reportViewer.open = true
+  reportViewer.loading = true
+  reportViewer.report = null
+  reportViewer.contentHtml = ''
+  try {
+    const data = await fetchReviewReport(runProjectId)
+    reportViewer.report = {
+      ...(data?.report || {}),
+      generatedTime: data?.generatedTime || data?.report?.generatedTime
+    }
+    reportViewer.contentHtml = data?.contentHtml || ''
+  } catch {
+    reportViewer.open = false
+  } finally {
+    reportViewer.loading = false
+  }
+}
+
+function closeReportPreview() {
+  reportViewer.open = false
+  reportViewer.loading = false
+  reportViewer.report = null
+  reportViewer.contentHtml = ''
+}
+
 function summaryCount(key: string) {
   if (key === 'DONE_PASS') {
     return rows.value.filter((row) => row.reviewResult === 'PASS').length
@@ -758,7 +874,8 @@ async function loadDicts() {
       'task_review_result',
       'review_risk_level',
       'alloc_flow_status',
-      'alloc_flow_node'
+      'alloc_flow_node',
+      'report_status'
     ])
   } catch {
     dicts.value = {}
@@ -909,6 +1026,7 @@ async function saveItem(item: any) {
 }
 
 function closeDetail() {
+  closeReportPreview()
   detail.value = null
 }
 

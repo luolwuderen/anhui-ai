@@ -1,53 +1,103 @@
 <template>
-  <div class="dify" :class="{ immersive }">
-    <div v-if="!config.ready || !immersive" class="card dify-bar">
-      <div class="dify-hd">
-        <div class="dify-hd-left">
-          <span class="dify-title">流程编排（Dify）</span>
-          <span class="tag" :class="readyTag.cls">{{ readyTag.text }}</span>
-          <span v-if="config.proxyEnabled" class="tag blue">同源代理</span>
-          <span v-if="workflowId" class="tag gray">流程 {{ workflowId }}</span>
-        </div>
-        <div class="dify-ops">
-          <button class="btn ghost small" @click="reloadFrame">刷新编排页</button>
-          <button class="btn ghost small" :disabled="checking" @click="checkConnectivity">
-            {{ checking ? '检测中…' : '连通性检测' }}
+  <div class="wf-view">
+    <div class="card wf-head-card">
+      <h3 class="wf-head">
+        <span class="wf-head-left">
+          <button class="btn ghost small" title="返回流程列表" @click="backToList">←</button>
+          <b class="wf-name" :title="flow?.name || ''">{{ headerName }}</b>
+          <span v-if="flow" class="tag" :class="statusTagCls">
+            {{ statusLabel }} {{ flow.version }}
+          </span>
+        </span>
+        <span class="wf-head-ops">
+          <button
+            v-if="flow && flow.status !== 'ENABLED'"
+            v-perm="'workflow:publish'"
+            class="btn primary small"
+            :disabled="statusSaving"
+            @click="enableFlow"
+          >
+            启用
           </button>
-          <button class="btn ghost small" :disabled="!config.embedUrl" @click="openExternal">
-            新窗口打开
+          <button
+            v-else-if="flow"
+            v-perm="'workflow:publish'"
+            class="btn ghost small wf-disable-btn"
+            :disabled="statusSaving"
+            @click="disableFlow"
+          >
+            停用
           </button>
-          <button class="btn ghost small" :disabled="!config.ready" @click="toggleImmersive">沉浸模式</button>
-          <button v-perm="'workflow:run'" class="btn primary small" @click="openRun">▶ 试运行</button>
-          <button class="btn ghost small" @click="toggleRuns">
-            {{ showRuns ? '收起运行记录' : '运行记录' }}
+          <button v-perm="'workflow:run'" class="btn ghost small" :disabled="!runReady" @click="openRun">
+            ▶ 试运行
           </button>
-        </div>
-      </div>
-      <div v-if="config.notice" class="dify-notice">{{ config.notice }}</div>
-      <div v-if="connectivity" class="dify-notice" :class="{ ok: connectivity.ok }">
-        连通性：{{ connectivity.message }}（{{ connectivity.elapsedMs }}ms）
-      </div>
+        </span>
+      </h3>
     </div>
 
-    <div v-if="config.ready" class="card dify-frame-card">
-      <button v-if="immersive" class="btn ghost small dify-exit-immersive" @click="toggleImmersive">
-        退出沉浸模式（Esc）
-      </button>
-      <div v-if="frameLoading" class="dify-mask">正在加载 Dify 编排页…</div>
-      <iframe
-        :key="frameKey"
-        ref="frameRef"
-        class="dify-frame"
-        :src="config.embedUrl"
-        title="Dify 工作流编排"
-        allow="clipboard-read; clipboard-write"
-        @load="onFrameLoad"
-      ></iframe>
-    </div>
+    <div class="card wf-body-card">
+      <div class="wf-tabs">
+        <div class="wf-tab" :class="{ active: tab === 'design' }" @click="tab = 'design'">流程编排</div>
+        <div class="wf-tab" :class="{ active: tab === 'runs' }" @click="openRunsTab">执行追踪与审计</div>
+        <div class="wf-tab" :class="{ active: tab === 'config' }" @click="tab = 'config'">模型与置信度配置</div>
+        <div class="wf-tab-tools">
+          <button v-if="frameSrc" class="wf-tool-btn" @click="reloadFrame">刷新画布</button>
+          <button v-if="frameSrc" class="wf-tool-btn" @click="openExternal">新窗口打开</button>
+        </div>
+      </div>
 
-    <div v-else class="card dify-guide">
-      <h3>Dify 编排未就绪</h3>
-      <p class="dify-guide-line">当前流程编排回落到本地引擎。按下面步骤接入 Dify 后，本页直接嵌入 Dify 编排界面。</p>
+      <div v-show="tab === 'design'">
+        <div v-if="workflowId && bindingLoading" class="wf-pane-state">正在加载流程…</div>
+
+        <div v-else-if="workflowId && !binding?.appId" class="wf-bind-wrap">
+          <div class="dify-guide dify-bind-card">
+      <h3>为「流程 {{ workflowId }}」接入独立 Dify 画布</h3>
+      <p class="dify-guide-line">
+        每条流程对应一个独立 Dify Workflow App。绑定后可直接使用 Dify 原生节点面板、配置、发布和运行记录。
+      </p>
+      <div class="field">
+        <label>绑定方式</label>
+        <select v-model="bindForm.mode">
+          <option value="auto">自动创建 Dify Workflow 应用和 API Key（推荐）</option>
+          <option value="manual">绑定已有应用并填写 API Key</option>
+        </select>
+      </div>
+      <template v-if="bindForm.mode === 'manual'">
+        <div class="field">
+          <label>Dify 应用 ID</label>
+          <input v-model="bindForm.appId" placeholder="Dify App ID（UUID）" />
+        </div>
+        <div class="field">
+          <label>应用 API Key</label>
+          <input v-model="bindForm.apiKey" type="password" placeholder="app-..." autocomplete="off" />
+        </div>
+      </template>
+      <div class="dify-guide-ops">
+        <button class="btn primary small" :disabled="bindingSaving" @click="submitBinding">
+          {{ bindingSaving ? '绑定中…' : (bindForm.mode === 'auto' ? '创建并绑定 Dify 应用' : '确认绑定') }}
+        </button>
+        <button class="btn ghost small" @click="backToList">返回列表</button>
+      </div>
+          </div>
+        </div>
+
+        <div v-else-if="config.ready && frameSrc" class="wf-frame-stage">
+          <div v-if="frameLoading" class="wf-frame-mask">正在加载流程画布…</div>
+          <iframe
+            :key="frameKey"
+            ref="frameRef"
+            class="wf-frame"
+            :src="frameSrc"
+            title="流程编排画布"
+            allow="clipboard-read; clipboard-write"
+            @load="onFrameLoad"
+          ></iframe>
+        </div>
+
+        <div v-else-if="!config.ready && (!workflowId || binding?.appId)" class="wf-guide-wrap">
+          <div class="dify-guide">
+      <h3>流程编排未就绪</h3>
+      <p class="dify-guide-line">请先完成流程引擎服务接入；配置生效后，本页将直接嵌入编排界面。</p>
       <ol class="dify-steps">
         <li>
           <b>部署 Dify 社区版</b>（源码已内置在 <code>third-party/dify</code>）：
@@ -70,17 +120,22 @@
           <code>DIFY_WEB_BASE_PATH=/dify</code>）。
         </li>
       </ol>
+      <div v-if="connectivity" class="dify-notice" :class="{ ok: connectivity.ok }">
+        连通性：{{ connectivity.message }}（{{ connectivity.elapsedMs }}ms）
+      </div>
       <div class="dify-guide-ops">
         <button class="btn primary small" :disabled="checking" @click="checkConnectivity">
           {{ checking ? '检测中…' : '连通性检测' }}
         </button>
         <button class="btn ghost small" @click="goParam">去参数配置</button>
       </div>
-    </div>
+          </div>
+        </div>
+      </div>
 
-    <div v-if="showRuns" class="card dify-runs">
-      <div class="dify-runs-hd">
-        <span class="dify-sec">运行记录</span>
+      <div v-show="tab === 'runs'" class="wf-runs-pane">
+      <div class="wf-runs-head">
+        <div class="ext-title">运行记录</div>
         <button class="btn ghost small" @click="loadRuns">刷新</button>
       </div>
       <table>
@@ -157,15 +212,18 @@
         </table>
         <div v-else class="dify-guide-line">本次运行未返回节点结果</div>
       </div>
+      </div>
+
+      <WorkflowModelConfig :active="tab === 'config'" />
     </div>
 
     <div v-if="runOpen" class="dify-mask-layer" @click.self="runOpen = false">
       <div class="dify-drawer">
         <div class="dify-runs-hd">
-          <span class="dify-sec">Dify 试运行</span>
+          <span class="dify-sec">试运行</span>
           <a @click="runOpen = false">关闭</a>
         </div>
-        <p class="dify-guide-line">入参需与 Dify 工作流「开始」节点的输入字段一致；提交后同步等待运行结果并落库。</p>
+        <p class="dify-guide-line">入参需与流程「开始」节点的输入字段一致；提交后同步等待运行结果并落库。</p>
         <textarea v-model="runInput" class="dify-textarea" spellcheck="false"></textarea>
         <div class="dify-guide-ops">
           <button class="btn primary small" :disabled="running" @click="submitRun">
@@ -213,8 +271,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessageBox } from 'element-plus'
 import {
   fetchDifyConfig,
   fetchDifyRuns,
@@ -224,7 +283,19 @@ import {
   type DifyConnectivity,
   type DifyRun
 } from '@/api/dify'
+import {
+  bindWorkflowDifyApp,
+  disableWorkflow,
+  fetchWorkflow,
+  fetchWorkflowDifyBinding,
+  publishWorkflow,
+  type WorkflowDifyBinding,
+  type WorkflowItem
+} from '@/api/workflow'
+import { fetchDicts } from '@/api/system'
+import { dictLabel, type DictMap } from '@/utils/dict'
 import { toast } from '@/utils/feedback'
+import WorkflowModelConfig from './WorkflowModelConfig.vue'
 
 const ROUTE_QUERY_WORKFLOW = 'workflowId'
 const RUN_STATUS: Record<string, { text: string; cls: string }> = {
@@ -259,6 +330,14 @@ const config = reactive<DifyConfig>({
   notice: ''
 })
 const workflowId = ref<number | null>(null)
+const flow = ref<WorkflowItem | null>(null)
+const dicts = ref<DictMap>({})
+const tab = ref<'design' | 'runs' | 'config'>('design')
+const statusSaving = ref(false)
+const binding = ref<WorkflowDifyBinding | null>(null)
+const bindingLoading = ref(false)
+const bindingSaving = ref(false)
+const bindForm = reactive({ mode: 'auto' as 'auto' | 'manual', appId: '', apiKey: '' })
 const requiredParams = ref(REQUIRED_PARAMS)
 const checking = ref(false)
 const connectivity = ref<DifyConnectivity | null>(null)
@@ -267,27 +346,27 @@ const frameLoading = ref(true)
 const frameRef = ref<HTMLIFrameElement | null>(null)
 let frameObserver: MutationObserver | null = null
 
-/** 沉浸模式：收起本页标题条，画布占满内容区；选择记在 localStorage，刷新后保持 */
-const IMMERSIVE_KEY = 'dify.immersive'
-const immersive = ref(localStorage.getItem(IMMERSIVE_KEY) === '1')
+const headerName = computed(() => {
+  if (flow.value?.name) return flow.value.name
+  return workflowId.value ? `流程 ${workflowId.value}` : '流程编排'
+})
 
-function toggleImmersive() {
-  immersive.value = !immersive.value
-  localStorage.setItem(IMMERSIVE_KEY, immersive.value ? '1' : '0')
-  // 容器尺寸变了，通知 iframe 里的画布重新计算可视区域
-  nextTick(() => {
-    window.dispatchEvent(new Event('resize'))
-    try {
-      frameRef.value?.contentWindow?.dispatchEvent(new Event('resize'))
-    } catch {
-      // 跨域或未加载完成时忽略
-    }
-  })
+const statusLabel = computed(() =>
+  flow.value ? dictLabel(dicts.value, 'workflow_status', flow.value.status) : ''
+)
+
+const STATUS_COLORS: Record<string, string> = {
+  ENABLED: 'green',
+  DRAFT: 'amber',
+  DISABLED: 'gray'
 }
 
-function onKeydown(event: KeyboardEvent) {
-  if (event.key === 'Escape' && immersive.value) toggleImmersive()
-}
+const statusTagCls = computed(() => {
+  const code = flow.value?.status
+  if (!code) return 'gray'
+  const dictColor = dicts.value.workflow_status?.find((item) => item.code === code)?.remark
+  return dictColor || STATUS_COLORS[code] || 'gray'
+})
 
 /**
  * 隐藏 Dify 自带的账号入口。
@@ -347,22 +426,25 @@ function stopFrameObserver() {
   frameObserver?.disconnect()
   frameObserver = null
 }
-const showRuns = ref(false)
 const runs = ref<DifyRun[]>([])
+const runsLoaded = ref(false)
 const activeRun = ref<DifyRun | null>(null)
 const runOpen = ref(false)
 const running = ref(false)
 const runInput = ref('{}')
 const lastRun = ref<DifyRun | null>(null)
 
-const readyTag = computed(() => {
-  if (config.ready) {
-    return { text: '已接入 Dify', cls: 'green' }
+const frameSrc = computed(() => {
+  if (workflowId.value) {
+    return binding.value?.embedUrl || ''
   }
-  if (config.enabled) {
-    return { text: '参数待补齐', cls: 'amber' }
-  }
-  return { text: '本地引擎', cls: 'gray' }
+  return config.embedUrl || ''
+})
+
+const runReady = computed(() => {
+  if (!config.ready) return false
+  if (!workflowId.value) return true
+  return Boolean(binding.value?.appId && binding.value.ready)
 })
 
 function statusOf(status?: string) {
@@ -426,20 +508,125 @@ function reloadFrame() {
 }
 
 function openExternal() {
-  if (!config.embedUrl) {
-    toast('未配置嵌入地址，无法打开 Dify 编排页', 'warn')
+  if (!frameSrc.value) {
+    toast('未配置流程画布地址，无法打开', 'warn')
     return
   }
-  window.open(config.embedUrl, '_blank', 'noopener')
+  window.open(frameSrc.value, '_blank', 'noopener')
+}
+
+function backToList() {
+  router.push('/workflow/design')
+}
+
+async function loadFlow() {
+  if (!workflowId.value) {
+    flow.value = null
+    return
+  }
+  try {
+    flow.value = await fetchWorkflow(workflowId.value)
+  } catch {
+    flow.value = null
+  }
+}
+
+async function loadDicts() {
+  try {
+    dicts.value = await fetchDicts(['workflow_status'])
+  } catch {
+    dicts.value = {}
+  }
+}
+
+async function enableFlow() {
+  if (!flow.value || statusSaving.value) return
+  statusSaving.value = true
+  try {
+    flow.value = await publishWorkflow(flow.value.id)
+    toast(`流程「${flow.value.name}」已启用 ${flow.value.version}`)
+  } catch {
+    // 请求层已提示失败原因
+  } finally {
+    statusSaving.value = false
+  }
+}
+
+async function disableFlow() {
+  if (!flow.value || statusSaving.value) return
+  try {
+    await ElMessageBox.confirm(
+      `「${flow.value.name}」${flow.value.version} 停用后不再被新任务选用；运行中任务不受影响，版本与运行记录保留，可随时重新启用。`,
+      '停用流程',
+      { type: 'warning', confirmButtonText: '停用', cancelButtonText: '取消' }
+    )
+  } catch {
+    return
+  }
+  statusSaving.value = true
+  try {
+    flow.value = await disableWorkflow(flow.value.id)
+    toast(`流程「${flow.value.name}」已停用`)
+  } catch {
+    // 请求层已提示失败原因
+  } finally {
+    statusSaving.value = false
+  }
+}
+
+async function loadBinding() {
+  if (!workflowId.value) {
+    binding.value = null
+    return
+  }
+  bindingLoading.value = true
+  try {
+    binding.value = await fetchWorkflowDifyBinding(workflowId.value)
+    if (binding.value.appId) {
+      frameLoading.value = true
+    }
+  } catch {
+    binding.value = null
+  } finally {
+    bindingLoading.value = false
+  }
+}
+
+async function submitBinding() {
+  if (!workflowId.value) return
+  if (bindForm.mode === 'manual') {
+    if (!bindForm.appId.trim()) {
+      toast('请填写 Dify 应用 ID', 'warn')
+      return
+    }
+    if (!bindForm.apiKey.trim()) {
+      toast('请填写应用 API Key', 'warn')
+      return
+    }
+  }
+  bindingSaving.value = true
+  try {
+    binding.value = await bindWorkflowDifyApp(workflowId.value, bindForm.mode === 'manual'
+      ? { appId: bindForm.appId.trim(), apiKey: bindForm.apiKey.trim() }
+      : {})
+    frameKey.value += 1
+    frameLoading.value = true
+    toast('流程应用绑定成功')
+    runsLoaded.value = false
+  } catch {
+    // 请求层已提示失败原因
+  } finally {
+    bindingSaving.value = false
+  }
 }
 
 function goParam() {
   router.push('/system/param')
 }
 
-async function toggleRuns() {
-  showRuns.value = !showRuns.value
-  if (showRuns.value) {
+async function openRunsTab() {
+  tab.value = 'runs'
+  if (!runsLoaded.value) {
     await loadRuns()
   }
 }
@@ -447,6 +634,7 @@ async function toggleRuns() {
 async function loadRuns() {
   try {
     runs.value = await fetchDifyRuns(workflowId.value || undefined, 20)
+    runsLoaded.value = true
   } catch {
     // 请求层已提示失败原因
   }
@@ -483,7 +671,7 @@ async function submitRun() {
     const label = statusOf(lastRun.value.status).text
     toast(`Dify 运行${label === '成功' ? '完成' : '结束'}：${label} · ${formatDuration(lastRun.value.elapsedMs)}`,
       lastRun.value.status === 'SUCCEEDED' ? undefined : 'warn')
-    if (showRuns.value) {
+    if (tab.value === 'runs') {
       await loadRuns()
     }
   } catch {
@@ -496,55 +684,172 @@ async function submitRun() {
 onMounted(async () => {
   const queryId = Number(route.query[ROUTE_QUERY_WORKFLOW])
   workflowId.value = Number.isFinite(queryId) && queryId > 0 ? queryId : null
-  window.addEventListener('keydown', onKeydown)
-  await loadConfig()
+  await Promise.all([loadDicts(), loadFlow(), loadConfig(), loadBinding()])
+  if (route.query.run === '1' && runReady.value) {
+    openRun()
+  }
 })
 
 onUnmounted(() => {
-  window.removeEventListener('keydown', onKeydown)
   stopFrameObserver()
 })
 </script>
 
 <style scoped>
-.dify {
+.wf-view {
   display: flex;
   flex-direction: column;
   gap: 12px;
-  /* 占满内容区：由嵌入卡片吃掉标题条之外的全部高度 */
-  height: 100%;
-  min-height: 0;
 }
 
-.dify-bar {
-  padding: 14px 18px;
+.wf-head-card {
+  padding-bottom: 0;
 }
 
-.dify-hd {
+.wf-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  margin: 0;
+  padding-bottom: 10px;
+  border-bottom: 1px solid #eef0f3;
+  font-size: 14px;
 }
 
-.dify-hd-left {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-}
-
-.dify-title {
-  font-size: 15px;
-  font-weight: 600;
-  color: #1f2d3d;
-}
-
-.dify-ops {
+.wf-head-left {
+  flex: 1;
   display: flex;
   align-items: center;
   gap: 8px;
-  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.wf-name {
+  max-width: 320px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #1f2937;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.wf-head-ops {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.wf-disable-btn {
+  color: #a32d2d;
+}
+
+.wf-body-card {
+  padding: 0;
+  overflow: hidden;
+}
+
+.wf-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 16px;
+  border-bottom: 1px solid #eef0f3;
+}
+
+.wf-tab {
+  padding: 11px 14px;
+  font-size: 12.5px;
+  color: #6b7280;
+  cursor: pointer;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+}
+
+.wf-tab:hover {
+  color: #185fa5;
+}
+
+.wf-tab.active {
+  color: #185fa5;
+  border-bottom-color: #185fa5;
+  font-weight: 500;
+}
+
+.wf-tab-tools {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.wf-tool-btn {
+  border: none;
+  background: transparent;
+  padding: 4px 0;
+  font-size: 12px;
+  color: #6b7280;
+  cursor: pointer;
+  font-family: inherit;
+}
+
+.wf-tool-btn:hover {
+  color: #185fa5;
+}
+
+.wf-pane-state {
+  padding: 28px 20px;
+  font-size: 13px;
+  color: #6b7280;
+}
+
+.wf-bind-wrap {
+  padding: 24px 20px;
+}
+
+.wf-guide-wrap {
+  padding: 18px 20px;
+}
+
+.wf-frame-stage {
+  position: relative;
+  height: calc(100vh - 214px);
+  min-height: 430px;
+  background: #f7f8fa;
+}
+
+.wf-frame {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.wf-frame-mask {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  color: #6b7785;
+  background: rgba(255, 255, 255, 0.9);
+  pointer-events: none;
+}
+
+.wf-runs-pane {
+  padding: 16px;
+}
+
+.wf-runs-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
 }
 
 .dify-notice {
@@ -557,53 +862,21 @@ onUnmounted(() => {
   color: #1f7a4d;
 }
 
-.dify-frame-card {
-  position: relative;
-  padding: 0;
-  overflow: hidden;
-  /* 自适应剩余空间，而不是写死视口高度 */
-  flex: 1 1 auto;
-  min-height: 320px;
-}
-
-/* 沉浸模式：去掉间距与圆角，画布铺满内容区 */
-.dify.immersive {
-  gap: 0;
-}
-
-.dify.immersive .dify-frame-card {
-  border-radius: 0;
-  min-height: 0;
-}
-
-.dify-exit-immersive {
-  position: absolute;
-  top: 10px;
-  right: 12px;
-  z-index: 3;
-  background: rgba(255, 255, 255, 0.92);
-  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.12);
-  backdrop-filter: blur(6px);
-}
-
-.dify-frame {
+.dify-bind-card {
+  max-width: 720px;
   width: 100%;
-  height: 100%;
-  border: 0;
-  display: block;
+  margin: 0 auto;
 }
 
-.dify-mask {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  font-size: 13px;
-  color: #6b7785;
-  background: rgba(255, 255, 255, 0.9);
-  pointer-events: none;
-  z-index: 1;
+.dify-bind-card .field {
+  margin: 12px 0;
+}
+
+.dify-bind-card input,
+.dify-bind-card select {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 6px;
 }
 
 .dify-guide h3 {

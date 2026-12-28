@@ -120,7 +120,7 @@ public class PilotServiceImpl implements PilotService {
                     row.setUnit(project.getUnit());
                     row.setProjectType(project.getProjectType());
                     row.setApplyAmount(project.getApplyAmount());
-                    row.setMaturity(project.getMaturity());
+                    row.setMaterialCompleteness(project.getMaterialCompleteness());
                     option.getProjects().add(row);
                 });
             }
@@ -186,7 +186,7 @@ public class PilotServiceImpl implements PilotService {
             row.setUnit(project.getUnit());
             row.setProjectType(project.getProjectType());
             row.setApplyAmount(project.getApplyAmount());
-            row.setMaturity(project.getMaturity());
+            row.setMaterialCompleteness(project.getMaterialCompleteness());
             row.setStatus(BizPilotProject.STATUS_PENDING);
             row.setCreateTime(LocalDateTime.now());
             row.setUpdateTime(LocalDateTime.now());

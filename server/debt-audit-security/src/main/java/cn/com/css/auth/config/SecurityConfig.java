@@ -2,9 +2,15 @@ package cn.com.css.auth.config;
 
 import cn.com.css.auth.filter.JwtAuthFilter;
 import cn.com.css.auth.filter.TenantFilter;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import org.springframework.security.config.Customizer;
+import org.springframework.security.web.firewall.FirewalledRequest;
+import org.springframework.security.web.firewall.HttpFirewall;
+import org.springframework.security.web.firewall.RequestRejectedException;
+import org.springframework.security.web.firewall.StrictHttpFirewall;
 import org.springframework.security.config.annotation.method.configuration.EnableMethodSecurity;
 import org.springframework.security.config.annotation.web.builders.HttpSecurity;
 import org.springframework.security.config.annotation.web.configuration.EnableWebSecurity;
@@ -65,6 +71,42 @@ public class SecurityConfig {
     @Bean
     public PasswordEncoder passwordEncoder() {
         return new BCryptPasswordEncoder();
+    }
+
+    /**
+     * Dify 会把供应商标识中的 “/” 编码成 “%2F” 放在 /dify 代理路径中；仅对该前缀放宽编码斜杠限制，
+     * 其他接口继续使用默认 StrictHttpFirewall，避免扩大业务接口的路径歧义面。
+     */
+    @Bean
+    public HttpFirewall httpFirewall() {
+        StrictHttpFirewall defaultFirewall = new StrictHttpFirewall();
+        StrictHttpFirewall difyProxyFirewall = new StrictHttpFirewall();
+        difyProxyFirewall.setAllowUrlEncodedSlash(true);
+        // Dify 会在 query 中编码模型名里的冒号（如 qwen3%3A8b），需允许正常的百分号编码字符。
+        difyProxyFirewall.setAllowUrlEncodedPercent(true);
+        return new HttpFirewall() {
+            @Override
+            public FirewalledRequest getFirewalledRequest(HttpServletRequest request)
+                    throws RequestRejectedException {
+                return selectFirewall(request).getFirewalledRequest(request);
+            }
+
+            @Override
+            public HttpServletResponse getFirewalledResponse(HttpServletResponse response) {
+                return defaultFirewall.getFirewalledResponse(response);
+            }
+
+            private StrictHttpFirewall selectFirewall(HttpServletRequest request) {
+                String uri = request.getRequestURI();
+                String contextPath = request.getContextPath();
+                if (contextPath != null && !contextPath.isEmpty() && uri != null
+                        && uri.startsWith(contextPath)) {
+                    uri = uri.substring(contextPath.length());
+                }
+                return uri != null && (uri.equals("/dify") || uri.startsWith("/dify/"))
+                        ? difyProxyFirewall : defaultFirewall;
+            }
+        };
     }
 
     @Bean

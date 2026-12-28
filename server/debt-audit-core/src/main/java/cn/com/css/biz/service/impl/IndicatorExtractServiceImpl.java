@@ -34,6 +34,7 @@ public class IndicatorExtractServiceImpl implements IndicatorExtractService {
 
     private static final Logger log = LoggerFactory.getLogger(IndicatorExtractService.class);
     private static final int MAX_CONTEXT_CHARS = 4000;
+    private static final int TRIAL_CONTEXT_CHARS = 20_000;
 
 
     private final AiModelGateway gateway;
@@ -56,7 +57,16 @@ public class IndicatorExtractServiceImpl implements IndicatorExtractService {
 
     @Override
     public Result extractOne(BizIndicator indicator, String contextText, Long projectId) {
-        String context = resolveContext(indicator, contextText, projectId);
+        return extractWithLimit(indicator, contextText, projectId, MAX_CONTEXT_CHARS);
+    }
+
+    @Override
+    public Result extractTrialOne(BizIndicator indicator, String contextText, Long projectId) {
+        return extractWithLimit(indicator, contextText, projectId, TRIAL_CONTEXT_CHARS);
+    }
+
+    private Result extractWithLimit(BizIndicator indicator, String contextText, Long projectId, int maxContextChars) {
+        String context = resolveContext(indicator, contextText, projectId, maxContextChars);
         if (!gateway.isConfigured()) {
             return localFallback(indicator, "未接入模型通道，按本地规则兜底，结果非真实提取");
         }
@@ -213,9 +223,9 @@ public class IndicatorExtractServiceImpl implements IndicatorExtractService {
     // 上下文解析
     // ------------------------------------------------------------------
 
-    private String resolveContext(BizIndicator indicator, String contextText, Long projectId) {
+    private String resolveContext(BizIndicator indicator, String contextText, Long projectId, int maxContextChars) {
         if (hasText(contextText)) {
-            return truncate(contextText);
+            return truncate(contextText, maxContextChars);
         }
         String query = hasText(indicator.getDocName())
                 ? indicator.getDocName() + " " + indicator.getName()
@@ -270,7 +280,7 @@ public class IndicatorExtractServiceImpl implements IndicatorExtractService {
             }
             sb.append("] ").append(blankToDash(f.getContent())).append("\n");
         }
-        return truncate(sb.toString());
+        return truncate(sb.toString(), MAX_CONTEXT_CHARS);
     }
 
     // ------------------------------------------------------------------
@@ -317,11 +327,11 @@ public class IndicatorExtractServiceImpl implements IndicatorExtractService {
         return hasText(indicator.getCode()) ? indicator.getCode() : "IND-" + indicator.getId();
     }
 
-    private String truncate(String text) {
+    private String truncate(String text, int maxContextChars) {
         if (text == null) {
             return "";
         }
-        return text.length() > MAX_CONTEXT_CHARS ? text.substring(0, MAX_CONTEXT_CHARS) : text;
+        return text.length() > maxContextChars ? text.substring(0, maxContextChars) : text;
     }
 
     private boolean hasText(String value) {

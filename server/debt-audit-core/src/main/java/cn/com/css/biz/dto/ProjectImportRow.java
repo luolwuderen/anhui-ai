@@ -19,6 +19,8 @@ public class ProjectImportRow {
     private String projectType;
     private String fundField;
     private BigDecimal applyAmount;
+    /** 可选：债券期限文本，例如 20 年（含建设期 2 年）。 */
+    private String bondTerm;
     private Boolean valid = true;
     private String reason;
 }

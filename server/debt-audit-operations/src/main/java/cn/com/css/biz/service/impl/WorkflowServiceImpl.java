@@ -225,6 +225,7 @@ public class WorkflowServiceImpl implements WorkflowService {
     @Override
     public WorkflowRunVO run(Long id, WorkflowRunRequest request) {
         BizWorkflow workflow = require(id);
+        assertLocalEngine(workflow);
         WorkflowDefinition definition = readDefinition(workflow);
         List<WorkflowStep> steps = readSteps(workflow);
         validateRunnable(workflow, definition, steps);
@@ -249,6 +250,14 @@ public class WorkflowServiceImpl implements WorkflowService {
         return toRunVO(run);
     }
 
+    /** DIFY 流程的定义和执行都在 Dify，本地引擎/任务自动触发不能静默执行旧 DSL。 */
+    private void assertLocalEngine(BizWorkflow workflow) {
+        if (BizWorkflow.ENGINE_DIFY.equalsIgnoreCase(workflow.getEngineType())) {
+            throw new BizException("该流程已切换为 Dify 设计与执行，请在 Dify 编排页试运行；"
+                    + "任务/事件自动触发桥接将在后续版本接入");
+        }
+    }
+
     @Override
     public WorkflowRunVO submitRun(Long id, WorkflowRunRequest request) {
         Map<String, Object> input = request == null || request.getInput() == null
@@ -262,6 +271,7 @@ public class WorkflowServiceImpl implements WorkflowService {
     public WorkflowRunVO submitRun(Long id, Map<String, Object> input, String triggerType,
                                    String bizType, Long bizId) {
         BizWorkflow workflow = require(id);
+        assertLocalEngine(workflow);
         WorkflowDefinition definition = readDefinition(workflow);
         List<WorkflowStep> steps = readSteps(workflow);
         validateRunnable(workflow, definition, steps);
@@ -488,6 +498,7 @@ public class WorkflowServiceImpl implements WorkflowService {
     @Override
     public WorkflowRunVO debugRun(Long id, WorkflowDebugRunRequest request) {
         BizWorkflow workflow = require(id);
+        assertLocalEngine(workflow);
         WorkflowDefinition definition = readDefinition(workflow);
         validateRunnable(workflow, definition, readSteps(workflow));
         Map<String, Object> input = request == null || request.getInput() == null
@@ -515,6 +526,7 @@ public class WorkflowServiceImpl implements WorkflowService {
     @Override
     public WorkflowRunVO debugResume(Long id, WorkflowDebugResumeRequest request) {
         BizWorkflow workflow = require(id);
+        assertLocalEngine(workflow);
         if (request == null || request.getRunId() == null) {
             throw new BizException("请指定调试会话");
         }
@@ -553,6 +565,7 @@ public class WorkflowServiceImpl implements WorkflowService {
     @Override
     public NodeDebugResult debugNode(Long id, WorkflowDebugNodeRequest request) {
         BizWorkflow workflow = require(id);
+        assertLocalEngine(workflow);
         if (request == null || request.getNodeId() == null || request.getNodeId().isBlank()) {
             throw new BizException("请选择要调试的节点");
         }
@@ -749,6 +762,10 @@ public class WorkflowServiceImpl implements WorkflowService {
         vo.setVersion(workflow.getVersion());
         vo.setPipelineMode(BizWorkflow.MODE_STEP.equals(workflow.getPipelineMode())
                 ? BizWorkflow.MODE_STEP : BizWorkflow.MODE_DAG);
+        vo.setEngineType(BizWorkflow.ENGINE_DIFY.equalsIgnoreCase(workflow.getEngineType())
+                ? BizWorkflow.ENGINE_DIFY : BizWorkflow.ENGINE_LOCAL);
+        vo.setDifyAppId(workflow.getDifyAppId());
+        vo.setDifyReady(false);
         vo.setVersionNo(workflow.getVersionNo());
         vo.setPublishedAt(workflow.getPublishedAt());
         vo.setPublishedBy(workflow.getPublishedBy());

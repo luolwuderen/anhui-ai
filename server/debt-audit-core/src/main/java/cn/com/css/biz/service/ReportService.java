@@ -20,6 +20,11 @@ public interface ReportService {
 
     ReportDetailVO detail(Long reportId);
 
+    /**
+     * 按复核项（任务执行项目 ID）查询最新报告详情。
+     */
+    ReportDetailVO detailByRunProjectId(Long runProjectId);
+
     String downloadFileName(Long reportId);
 
     /**

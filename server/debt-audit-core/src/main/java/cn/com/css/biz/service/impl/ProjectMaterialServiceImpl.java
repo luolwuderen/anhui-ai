@@ -9,6 +9,7 @@ import cn.com.css.biz.mapper.BizProjectMapper;
 import cn.com.css.biz.service.ProjectMaterialService;
 import cn.com.css.common.exception.BizException;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.context.ApplicationEventPublisher;
@@ -79,11 +80,20 @@ public class ProjectMaterialServiceImpl implements ProjectMaterialService {
     }
 
     private ProjectMaterialVO afterMutation(BizProject project, boolean completedBefore) {
-        boolean completedAfter = completed(project.getId());
+        List<BizProjectFile> files = fileMapper.selectList(new LambdaQueryWrapper<BizProjectFile>()
+                .eq(BizProjectFile::getProjectId, project.getId())
+                .orderByAsc(BizProjectFile::getSort));
+        int required = countRequired(files);
+        int uploaded = countUploadedRequired(files);
+        Integer completeness = completeness(required, uploaded);
+        persistCompleteness(project.getId(), completeness);
+        project.setMaterialCompleteness(completeness);
+
+        boolean completedAfter = required > 0 && uploaded == required;
         if (!completedBefore && completedAfter) {
             publish(project);
         }
-        return build(project);
+        return build(project, files);
     }
 
     /** 材料补齐事件：项目级事件，事件键带补齐时间，供任务侧幂等去重。 */
@@ -104,16 +114,12 @@ public class ProjectMaterialServiceImpl implements ProjectMaterialService {
         List<BizProjectFile> files = fileMapper.selectList(new LambdaQueryWrapper<BizProjectFile>()
                 .eq(BizProjectFile::getProjectId, project.getId())
                 .orderByAsc(BizProjectFile::getSort));
-        int required = 0;
-        int uploaded = 0;
-        for (BizProjectFile file : files) {
-            if (file.getRequiredFlag() != null && file.getRequiredFlag() == 1) {
-                required++;
-                if (file.getUploadedFlag() != null && file.getUploadedFlag() == 1) {
-                    uploaded++;
-                }
-            }
-        }
+        return build(project, files);
+    }
+
+    private ProjectMaterialVO build(BizProject project, List<BizProjectFile> files) {
+        int required = countRequired(files);
+        int uploaded = countUploadedRequired(files);
         ProjectMaterialVO vo = new ProjectMaterialVO();
         vo.setProjectId(project.getId());
         vo.setProjectName(project.getProjectName());
@@ -124,20 +130,38 @@ public class ProjectMaterialServiceImpl implements ProjectMaterialService {
         return vo;
     }
 
+    private int countRequired(List<BizProjectFile> files) {
+        return (int) files.stream()
+                .filter(file -> Integer.valueOf(1).equals(file.getRequiredFlag()))
+                .count();
+    }
+
+    private int countUploadedRequired(List<BizProjectFile> files) {
+        return (int) files.stream()
+                .filter(file -> Integer.valueOf(1).equals(file.getRequiredFlag())
+                        && Integer.valueOf(1).equals(file.getUploadedFlag()))
+                .count();
+    }
+
+    private Integer completeness(int required, int uploaded) {
+        if (required == 0) {
+            return null;
+        }
+        return (int) Math.round(100.0 * uploaded / required);
+    }
+
+    private void persistCompleteness(Long projectId, Integer completeness) {
+        projectMapper.update(null, new LambdaUpdateWrapper<BizProject>()
+                .eq(BizProject::getId, projectId)
+                .set(BizProject::getMaterialCompleteness, completeness));
+    }
+
     /** 补齐口径：存在必传材料且全部已上传；没有必传材料视为未补齐，不触发事件。 */
     private boolean completed(Long projectId) {
         List<BizProjectFile> files = fileMapper.selectList(new LambdaQueryWrapper<BizProjectFile>()
                 .eq(BizProjectFile::getProjectId, projectId));
-        int required = 0;
-        int uploaded = 0;
-        for (BizProjectFile file : files) {
-            if (file.getRequiredFlag() != null && file.getRequiredFlag() == 1) {
-                required++;
-                if (file.getUploadedFlag() != null && file.getUploadedFlag() == 1) {
-                    uploaded++;
-                }
-            }
-        }
+        int required = countRequired(files);
+        int uploaded = countUploadedRequired(files);
         return required > 0 && uploaded == required;
     }
 

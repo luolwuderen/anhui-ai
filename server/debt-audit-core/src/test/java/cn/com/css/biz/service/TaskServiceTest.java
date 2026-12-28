@@ -36,6 +36,7 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.mock;
@@ -64,6 +65,8 @@ class TaskServiceTest {
     @Mock
     private cn.com.css.biz.mapper.BizProjectFlowLogMapper flowLogMapper;
     @Mock
+    private cn.com.css.biz.mapper.BizAuditReportMapper reportMapper;
+    @Mock
     private ObjectProvider<TaskWorkflowGateway> workflowGateway;
 
     private TaskService service;
@@ -74,7 +77,8 @@ class TaskServiceTest {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 BizTask.class);
         service = new TaskServiceImpl(taskMapper, projectMapper, taskProjectMapper,
-                taskRunMapper, taskRunProjectMapper, assignmentMapper, flowLogMapper, workflowGateway);
+                taskRunMapper, taskRunProjectMapper, assignmentMapper, flowLogMapper, reportMapper,
+                workflowGateway);
         login(1L, 3L, "BIZ_USER");
     }
 
@@ -100,9 +104,7 @@ class TaskServiceTest {
         latest.setId(90L);
         when(taskRunMapper.selectLatest(9L)).thenReturn(latest);
         when(taskProjectMapper.selectProjectIds(9L)).thenReturn(List.of(1L, 3L));
-        BizTaskRunProject oldSecond = new BizTaskRunProject();
-        oldSecond.setProjectId(2L);
-        when(taskRunProjectMapper.selectByRunId(90L)).thenReturn(List.of(oldSecond));
+        when(taskRunProjectMapper.selectBaselineProjectIds(9L)).thenReturn(List.of(2L));
 
         PageResult<TaskVO> result = service.page(new PageQuery(), null, null);
 
@@ -256,17 +258,64 @@ class TaskServiceTest {
     }
 
     @Test
-    @DisplayName("删除任务清理项目绑定，已发布任务需先停用")
-    void shouldDeleteDraftAndRejectPublished() {
+    @DisplayName("无历史任务可删除并清理项目关联，已发布任务需先停用")
+    void shouldDeleteTaskWithoutHistoryAndRejectPublished() {
         when(taskMapper.selectById(1L)).thenReturn(task(BizTask.STATUS_DRAFT, 2, 3L));
         service.delete(1L);
         verify(taskProjectMapper).deleteByTaskId(1L);
         verify(taskMapper).deleteById(1L);
+        verify(assignmentMapper, never()).delete(any());
+        verify(flowLogMapper, never()).delete(any());
 
         when(taskMapper.selectById(2L)).thenReturn(task(BizTask.STATUS_PUBLISHED, 2, 3L));
         assertThatThrownBy(() -> service.delete(2L))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("先停用");
+        verify(taskMapper, never()).deleteById(2L);
+    }
+
+    @Test
+    @DisplayName("存在执行历史的任务禁止删除并保留分配流转记录")
+    void shouldRejectDeleteWhenExecutionHistoryExists() {
+        when(taskMapper.selectById(1L)).thenReturn(task(BizTask.STATUS_DISABLED, 2, 3L));
+        when(taskRunMapper.selectCount(any())).thenReturn(1L);
+
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("执行记录")
+                .hasMessageContaining("不能删除");
+
+        verify(taskProjectMapper, never()).deleteByTaskId(any());
+        verify(taskMapper, never()).deleteById(anyLong());
+        verify(assignmentMapper, never()).delete(any());
+        verify(flowLogMapper, never()).delete(any());
+    }
+
+    @Test
+    @DisplayName("存在复核结论、报告或分配流转记录时均禁止删除")
+    void shouldRejectDeleteWhenReviewReportOrFlowHistoryExists() {
+        when(taskMapper.selectById(1L)).thenReturn(task(BizTask.STATUS_DISABLED, 2, 3L));
+
+        when(taskRunProjectMapper.selectCount(any())).thenReturn(1L);
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("执行、复核");
+        verify(taskMapper, never()).deleteById(anyLong());
+
+        when(taskRunProjectMapper.selectCount(any())).thenReturn(0L);
+        when(reportMapper.selectCount(any())).thenReturn(1L);
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("报告记录");
+        verify(taskMapper, never()).deleteById(anyLong());
+
+        when(reportMapper.selectCount(any())).thenReturn(0L);
+        when(flowLogMapper.selectCount(any())).thenReturn(1L);
+        assertThatThrownBy(() -> service.delete(1L))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("项目分配与流转记录");
+        verify(taskMapper, never()).deleteById(anyLong());
+        verify(flowLogMapper, never()).delete(any());
     }
 
     @Test

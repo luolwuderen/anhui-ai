@@ -13,6 +13,7 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.multipart.MultipartFile;
 
@@ -61,6 +62,21 @@ class IndicatorControllerTest {
     }
 
     @Test
+    @DisplayName("上传本地材料试提取委托服务并复用指标试提取权限")
+    void shouldDelegateUploadTest() throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", "材料.txt", "text/plain", "内容".getBytes());
+        IndicatorTestResultVO result = new IndicatorTestResultVO();
+        result.setValue("测试项目");
+        when(indicatorService.testUpload(1L, file)).thenReturn(result);
+
+        assertThat(controller.testFile(1L, file).getData().getValue()).isEqualTo("测试项目");
+
+        Method method = IndicatorController.class.getMethod("testFile", Long.class, MultipartFile.class);
+        assertThat(method.getAnnotation(PreAuthorize.class).value()).contains("indicator:test");
+        assertThat(method.getAnnotation(AuditLog.class)).isNotNull();
+    }
+
+    @Test
     @DisplayName("增删改与导入接口配置权限点及审计日志")
     void shouldDeclarePermissionsAndAudit() throws Exception {
         Method create = IndicatorController.class.getMethod("create",
@@ -84,6 +100,9 @@ class IndicatorControllerTest {
         Method delete = IndicatorController.class.getMethod("delete", Long.class);
         assertThat(delete.getAnnotation(PreAuthorize.class).value()).contains("indicator:delete");
         assertThat(delete.getAnnotation(AuditLog.class)).isNotNull();
+
+        Method template = IndicatorController.class.getMethod("importTemplate");
+        assertThat(template.getAnnotation(PreAuthorize.class).value()).contains("indicator:import");
 
         Method preview = IndicatorController.class.getMethod("importPreview", MultipartFile.class);
         assertThat(preview.getAnnotation(PreAuthorize.class).value()).contains("indicator:import");

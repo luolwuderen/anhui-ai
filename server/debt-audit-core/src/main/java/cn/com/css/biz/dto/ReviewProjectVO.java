@@ -19,7 +19,7 @@ public class ReviewProjectVO {
     private String projectName;
     private String unit;
     private BigDecimal applyAmount;
-    private Integer maturity;
+    private Integer materialCompleteness;
     private String status;
     private String riskLevel;
     private String reviewStatus;

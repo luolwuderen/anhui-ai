@@ -33,6 +33,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.lenient;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -54,6 +56,7 @@ class AllocFlowServiceTest {
         initTableInfo(BizTaskRunProject.class);
         service = new AllocFlowServiceImpl(assignmentMapper, flowLogMapper, runProjectMapper,
                 taskProjectMapper, taskMapper);
+        lenient().when(assignmentMapper.update(isNull(), any())).thenReturn(1);
 
         LoginUser user = new LoginUser(1L, "admin", "管理员", 3L, List.of("SYS_ADMIN"), List.of());
         user.setTenantId(1L);
@@ -104,6 +107,92 @@ class AllocFlowServiceTest {
         assertThat(result.getReturnTarget()).isEqualTo("CITY");
         BizProjectFlowLog log = captureLog();
         assertThat(log.getToTier()).isEqualTo("CITY");
+    }
+
+    @Test
+    @DisplayName("省级复核通过前必须存在市级上报记录")
+    void shouldRejectProvinceCompleteWithoutReport() {
+        BizProjectAssignment assignment = assignment("PROVINCE");
+        BizTaskRunProject runProject = runProject(57L, "PASS");
+        when(assignmentMapper.selectOne(any())).thenReturn(assignment);
+        when(flowLogMapper.selectOne(any())).thenReturn(null);
+
+        assertThatThrownBy(() -> service.onReviewCompleted(runProject, "PASS", "同意", currentUser()))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("尚未上报省厅");
+        verify(assignmentMapper, never()).update(isNull(), any());
+        verify(flowLogMapper, never()).insert(any(BizProjectFlowLog.class));
+    }
+
+    @Test
+    @DisplayName("市级上报后且未被退回时省级复核通过并完成")
+    void shouldCompleteProvinceAfterReport() {
+        BizProjectAssignment assignment = assignment("PROVINCE");
+        BizTaskRunProject runProject = runProject(57L, "PASS");
+        BizProjectFlowLog reportLog = new BizProjectFlowLog();
+        reportLog.setId(100L);
+        reportLog.setAction(BizProjectFlowLog.ACTION_REPORT_PROVINCE);
+        when(assignmentMapper.selectOne(any())).thenReturn(assignment);
+        when(flowLogMapper.selectOne(any())).thenReturn(reportLog, null);
+
+        ReviewFlowResultVO result = service.onReviewCompleted(
+                runProject, "PASS", "同意", currentUser());
+
+        assertThat(result.getAction()).isEqualTo(BizProjectFlowLog.ACTION_REVIEW_COMPLETE);
+        assertThat(result.getFlowStatus()).isEqualTo(BizProjectAssignment.FLOW_REVIEW_DONE);
+        verify(assignmentMapper).update(isNull(), any());
+        verify(flowLogMapper).insert(any(BizProjectFlowLog.class));
+    }
+
+    @Test
+    @DisplayName("最近一次市级退回晚于上报记录时禁止直接完成省级审核")
+    void shouldRejectProvinceCompleteWhenReturnedAfterReport() {
+        BizProjectAssignment assignment = assignment("PROVINCE");
+        BizTaskRunProject runProject = runProject(57L, "PASS");
+        BizProjectFlowLog reportLog = new BizProjectFlowLog();
+        reportLog.setId(100L);
+        reportLog.setAction(BizProjectFlowLog.ACTION_REPORT_PROVINCE);
+        BizProjectFlowLog returnLog = new BizProjectFlowLog();
+        returnLog.setId(101L);
+        returnLog.setAction(BizProjectFlowLog.ACTION_RETURN_CITY);
+        when(assignmentMapper.selectOne(any())).thenReturn(assignment);
+        when(flowLogMapper.selectOne(any())).thenReturn(reportLog, returnLog);
+
+        assertThatThrownBy(() -> service.onReviewCompleted(runProject, "PASS", "同意", currentUser()))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("需地市重新复核并上报");
+        verify(assignmentMapper, never()).update(isNull(), any());
+    }
+
+    @Test
+    @DisplayName("同一轮次已处于目标状态时幂等返回且不重复写流水")
+    void shouldIdempotentWhenSameTransitionAlreadyApplied() {
+        BizProjectAssignment assignment = assignment("CITY");
+        assignment.setFlowStatus(BizProjectAssignment.FLOW_PROVINCE_REPORTED);
+        assignment.setFlowRunProjectId(55L);
+        BizTaskRunProject runProject = runProject(55L, "PASS");
+        when(assignmentMapper.selectOne(any())).thenReturn(assignment);
+
+        ReviewFlowResultVO result = service.onReviewCompleted(
+                runProject, "PASS", "同意", currentUser());
+
+        assertThat(result.getFlowStatus()).isEqualTo(BizProjectAssignment.FLOW_PROVINCE_REPORTED);
+        verify(assignmentMapper, never()).update(isNull(), any());
+        verify(flowLogMapper, never()).insert(any(BizProjectFlowLog.class));
+    }
+
+    @Test
+    @DisplayName("CAS更新0行时拒绝并避免写入流转流水")
+    void shouldRejectWhenFlowStateChangedConcurrently() {
+        BizProjectAssignment assignment = assignment("CITY");
+        BizTaskRunProject runProject = runProject(58L, "PASS");
+        when(assignmentMapper.selectOne(any())).thenReturn(assignment);
+        when(assignmentMapper.update(isNull(), any())).thenReturn(0);
+
+        assertThatThrownBy(() -> service.onReviewCompleted(runProject, "PASS", "同意", currentUser()))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("流转状态已变更");
+        verify(flowLogMapper, never()).insert(any(BizProjectFlowLog.class));
     }
 
     @Test

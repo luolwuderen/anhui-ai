@@ -165,9 +165,10 @@ public class ProjectComplianceResolver {
                 enough = false;
                 detail.add("计划竣工日期格式无法解析：" + finishDateText);
             } else {
-                boolean futureOk = !YearMonth.from(finishDate).isBefore(YearMonth.from(today));
+                // 文档明确为“大于当前月份才合理；小于或等于当前月份均不合理”。
+                boolean futureOk = YearMonth.from(finishDate).isAfter(YearMonth.from(today));
                 ok &= futureOk;
-                detail.add("计划竣工日期 " + finishDate + (futureOk ? " 未早于" : " 早于") + " 当前月份");
+                detail.add("计划竣工日期 " + finishDate + (futureOk ? " 晚于" : " 未晚于（含当月）") + " 当前月份");
             }
         } else {
             enough = false;
@@ -416,44 +417,69 @@ public class ProjectComplianceResolver {
 
     private void resolveCapital(BizProject project, BizProjectArchive archive, Params params,
                                 Map<String, Object> vars) {
-        if (archive == null || archive.getCapitalFlag() == null) {
+        if (archive == null) {
             return;
         }
-        int flag = archive.getCapitalFlag();
+
+        BigDecimal investAmount = archive.getInvestAmount();
+        if (investAmount != null) {
+            boolean investOk = investAmount.compareTo(BigDecimal.ZERO) > 0;
+            vars.put("CMP_INVEST_READY" + SUFFIX, 1);
+            vars.put("CMP_INVEST_VALUE" + SUFFIX, investAmount);
+            vars.put("CMP_INVEST_OK" + SUFFIX, investOk ? 1 : 0);
+        }
+
+        BigDecimal minRatio = params.decimal("review.capital.min_ratio", new BigDecimal("0.20"));
+        BigDecimal ratio = archive.getCapitalRatio();
+        if (ratio == null && archive.getCapitalAmount() != null
+                && investAmount != null && investAmount.compareTo(BigDecimal.ZERO) > 0) {
+            ratio = archive.getCapitalAmount().divide(investAmount, 6,
+                    java.math.RoundingMode.HALF_UP);
+        }
+
+        List<String> detail = new ArrayList<>();
+        boolean ratioOk = ratio != null && ratio.compareTo(minRatio) >= 0;
+        if (investAmount != null && investAmount.compareTo(BigDecimal.ZERO) == 0) {
+            vars.put("CMP_CAPITAL_RATIO_READY" + SUFFIX, 1);
+            vars.put("CMP_CAPITAL_RATIO_OK" + SUFFIX, 0);
+            detail.add("项目总投资为0，资本金比例不合理");
+        } else if (ratio != null) {
+            vars.put("CMP_CAPITAL_RATIO_READY" + SUFFIX, 1);
+            vars.put("CMP_CAPITAL_RATIO" + SUFFIX, ratio);
+            vars.put("CMP_CAPITAL_RATIO_OK" + SUFFIX, ratioOk ? 1 : 0);
+            detail.add("资本金比例="
+                    + ratio.multiply(BigDecimal.valueOf(100)).setScale(2, java.math.RoundingMode.HALF_UP)
+                    + "%，阈值≥" + minRatio.multiply(BigDecimal.valueOf(100)).stripTrailingZeros().toPlainString() + "%");
+        }
+
+        Integer capitalFlag = archive.getCapitalFlag();
+        if (capitalFlag == null) {
+            detail.add("缺少专项债是否用作资本金标识");
+            vars.put("CMP_DETAIL_CAPITAL" + SUFFIX, String.join("；", detail));
+            return;
+        }
+
+        int flag = capitalFlag;
         String field = project.getFundField();
         List<String> allowed = params.keywords("review.capital.allowed_fields",
                 "交通基础设施,能源,市政建设,生态环保,社会事业,城乡冷链物流基础设施,农林水利,重大水利,保障性安居工程");
         boolean fieldAllowed = field != null && allowed.stream().anyMatch(field::contains);
-        BigDecimal ratio = archive.getCapitalRatio();
-        if (ratio == null && archive.getCapitalAmount() != null
-                && archive.getInvestAmount() != null
-                && archive.getInvestAmount().compareTo(BigDecimal.ZERO) > 0) {
-            ratio = archive.getCapitalAmount().divide(archive.getInvestAmount(), 6,
-                    java.math.RoundingMode.HALF_UP);
-        }
-        BigDecimal minRatio = params.decimal("review.capital.min_ratio", new BigDecimal("0.20"));
-        List<String> detail = new ArrayList<>();
-        detail.add("资本金标识=" + (flag == 1 ? "是" : "否"));
+        boolean ready = flag != 1 || ratio != null;
+        boolean ok = flag != 1 || (fieldAllowed && ratioOk);
+
+        detail.add(0, "资本金标识=" + (flag == 1 ? "是" : "否"));
         if (flag == 1) {
             detail.add("投向：" + nullToEmpty(field));
-            detail.add(ratio == null ? "缺少资本金比例/金额" : "资本金比例="
-                    + ratio.multiply(BigDecimal.valueOf(100)).setScale(2, java.math.RoundingMode.HALF_UP) + "%");
+            if (ratio == null && (investAmount == null || investAmount.signum() != 0)) {
+                detail.add("缺少资本金比例/金额");
+            }
         }
-        boolean ready = flag != 1 || ratio != null;
-        boolean ratioOk = ratio != null && ratio.compareTo(minRatio) >= 0;
-        boolean ok = flag != 1 || (fieldAllowed && ratioOk);
         if (ready) {
             vars.put("CMP_CAPITAL_READY" + SUFFIX, 1);
+            vars.put("CMP_CAPITAL_OK" + SUFFIX, ok ? 1 : 0);
         }
         vars.put("CMP_CAPITAL_USED" + SUFFIX, flag);
         vars.put("CMP_CAPITAL_FIELD_OK" + SUFFIX, fieldAllowed ? 1 : 0);
-        if (ratio != null) {
-            vars.put("CMP_CAPITAL_RATIO" + SUFFIX, ratio);
-            vars.put("CMP_CAPITAL_RATIO_OK" + SUFFIX, ratio.compareTo(minRatio) >= 0 ? 1 : 0);
-        }
-        if (ready) {
-            vars.put("CMP_CAPITAL_OK" + SUFFIX, ok ? 1 : 0);
-        }
         vars.put("CMP_DETAIL_CAPITAL" + SUFFIX, String.join("；", detail));
     }
 

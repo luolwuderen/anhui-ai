@@ -15,6 +15,12 @@ public interface BizTaskRunProjectMapper extends BaseMapper<BizTaskRunProject> {
 
     List<BizTaskRunProject> selectByRunId(@Param("runId") Long runId);
 
+    /**
+     * 增量轮次的列表基线：最近一次全量轮次及其后的全部增量轮次所覆盖的项目。
+     * 没有全量轮次时回退为该任务全部执行明细。
+     */
+    List<Long> selectBaselineProjectIds(@Param("taskId") Long taskId);
+
     List<ExecRecordProjectVO> selectRecordProjects(@Param("runId") Long runId);
 
     void resetRunning(@Param("runId") Long runId);

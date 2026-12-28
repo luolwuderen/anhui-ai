@@ -290,7 +290,7 @@ class PilotServiceTest {
         project.setProjectName("项目" + id);
         project.setUnit("单位");
         project.setProjectType("市政基础设施");
-        project.setMaturity(100);
+        project.setMaterialCompleteness(100);
         return project;
     }
 }

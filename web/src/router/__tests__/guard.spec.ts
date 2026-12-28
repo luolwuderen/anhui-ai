@@ -4,10 +4,12 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 const mocks = vi.hoisted(() => ({
   fetchMe: vi.fn(),
   fetchMenus: vi.fn(),
-  login: vi.fn()
+  login: vi.fn(),
+  toast: vi.fn()
 }))
 
 vi.mock('@/api/auth', () => mocks)
+vi.mock('@/utils/feedback', () => ({ toast: mocks.toast }))
 
 import router from '@/router'
 import { useUserStore } from '@/stores/user'
@@ -110,6 +112,11 @@ describe('路由守卫', () => {
     expect(router.currentRoute.value.name).toBe('menu-9999')
   })
 
+  it('Dify 画布保留为不依赖菜单可见性的静态路由', () => {
+    expect(router.hasRoute('workflow-dify')).toBe(true)
+    expect(router.resolve('/workflow/dify').name).toBe('workflow-dify')
+  })
+
   it('无法解析的地址回到首页', async () => {
     const store = useUserStore()
     store.token = 'mock-token'
@@ -118,5 +125,132 @@ describe('路由守卫', () => {
     await router.push('/not-exist-path')
 
     expect(router.currentRoute.value.path).toBe('/home')
+  })
+
+  it('动态路由声明 perm 后，缺少权限会被拦回首页', async () => {
+    const store = useUserStore()
+    store.token = 'mock-token'
+    store.menusLoaded = true
+    store.menus = [
+      {
+        id: 7101,
+        parentId: 0,
+        name: '受限报告',
+        type: 'C',
+        path: '/secret/report',
+        component: 'report/index',
+        perm: 'secret:report:view'
+      }
+    ]
+    store.perms = []
+    store.lastRefreshAt = Date.now()
+
+    await router.push('/secret/report')
+
+    expect(router.currentRoute.value.path).toBe('/home')
+    expect(mocks.toast).toHaveBeenCalledWith('当前账号无权访问该页面', 'err')
+    expect(router.hasRoute('menu-7101')).toBe(true)
+  })
+
+  it('meta.perm 支持数组且满足任一权限即可进入', async () => {
+    const store = useUserStore()
+    store.token = 'mock-token'
+    store.menusLoaded = true
+    store.menus = [
+      {
+        id: 7102,
+        parentId: 0,
+        name: '复核报告',
+        type: 'C',
+        path: '/review/report-preview',
+        component: 'report/index',
+        perm: ['report:view', 'review:workbench']
+      }
+    ]
+    store.perms = ['review:workbench']
+    store.lastRefreshAt = Date.now()
+
+    await router.push('/review/report-preview')
+
+    expect(router.currentRoute.value.path).toBe('/review/report-preview')
+    expect(router.currentRoute.value.name).toBe('menu-7102')
+    expect(router.currentRoute.value.meta.perm).toEqual(['report:view', 'review:workbench'])
+  })
+
+  it('权限刷新后菜单被收回时删除失效动态路由，原地址回到首页', async () => {
+    const store = useUserStore()
+    store.token = 'mock-token'
+    await store.loadMenus()
+    store.lastRefreshAt = Date.now()
+
+    await router.push('/system/open-app')
+    expect(router.currentRoute.value.name).toBe('menu-5020')
+
+    store.lastRefreshAt = 0
+    mocks.fetchMenus.mockResolvedValueOnce([])
+
+    await router.push('/system/open-app')
+
+    expect(router.currentRoute.value.path).toBe('/home')
+    expect(router.hasRoute('menu-5020')).toBe(false)
+  })
+
+  it('退出登录进入登录页时清理上一身份的动态路由', async () => {
+    const store = useUserStore()
+    store.token = 'mock-token'
+    await store.loadMenus()
+
+    await router.push('/system/open-app')
+    expect(router.hasRoute('menu-5020')).toBe(true)
+
+    store.token = ''
+    localStorage.clear()
+    await router.push('/login')
+
+    expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.hasRoute('menu-5020')).toBe(false)
+  })
+
+  it('权限刷新后同一菜单的 perm 变更会重建路由并按新权限放行', async () => {
+    const store = useUserStore()
+    store.token = 'mock-token'
+    await store.loadMenus()
+    store.lastRefreshAt = Date.now()
+
+    await router.push('/system/open-app')
+    expect(router.currentRoute.value.meta.perm).toBeUndefined()
+
+    store.lastRefreshAt = 0
+    mocks.fetchMe.mockResolvedValueOnce({
+      user: { username: 'reviewer', realName: '复核员' },
+      roles: ['CITY_REVIEWER'],
+      roleNames: ['市级复核员'],
+      perms: ['app:open'],
+      tenantId: 1
+    })
+    mocks.fetchMenus.mockResolvedValueOnce([
+      {
+        id: 50,
+        parentId: 0,
+        name: '系统管理',
+        type: 'M',
+        children: [
+          {
+            id: 5020,
+            parentId: 50,
+            name: '开放应用',
+            type: 'C',
+            path: '/system/open-app',
+            component: 'system/openApp',
+            perm: 'app:open'
+          }
+        ]
+      }
+    ])
+
+    await router.push('/system/open-app')
+
+    expect(router.currentRoute.value.path).toBe('/system/open-app')
+    expect(router.currentRoute.value.meta.perm).toBe('app:open')
   })
 })

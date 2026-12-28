@@ -77,6 +77,7 @@ public class RuleVariableAssembler {
     private final BudgetEvidenceResolver budgetEvidenceResolver;
     private final CostEvidenceResolver costEvidenceResolver;
     private final RevenueEvidenceResolver revenueEvidenceResolver;
+    private final CurrentIssueEvidenceResolver currentIssueEvidenceResolver;
 
     public RuleVariableAssembler(SysDictItemMapper dictItemMapper,
                                  BizIndicatorValueMapper indicatorValueMapper,
@@ -87,7 +88,8 @@ public class RuleVariableAssembler {
                                  ProjectComplianceResolver complianceResolver,
                                  BudgetEvidenceResolver budgetEvidenceResolver,
                                  CostEvidenceResolver costEvidenceResolver,
-                                 RevenueEvidenceResolver revenueEvidenceResolver) {
+                                 RevenueEvidenceResolver revenueEvidenceResolver,
+                                 CurrentIssueEvidenceResolver currentIssueEvidenceResolver) {
         this.dictItemMapper = dictItemMapper;
         this.indicatorValueMapper = indicatorValueMapper;
         this.indicatorMapper = indicatorMapper;
@@ -98,6 +100,7 @@ public class RuleVariableAssembler {
         this.budgetEvidenceResolver = budgetEvidenceResolver;
         this.costEvidenceResolver = costEvidenceResolver;
         this.revenueEvidenceResolver = revenueEvidenceResolver;
+        this.currentIssueEvidenceResolver = currentIssueEvidenceResolver;
     }
 
     public Map<String, Object> assemble(Map<String, Object> input) {
@@ -126,6 +129,7 @@ public class RuleVariableAssembler {
         Map<String, Object> budgetVariables = budgetEvidenceResolver.resolve(projectId);
         Map<String, Object> costVariables = costEvidenceResolver.resolve(projectId);
         Map<String, Object> revenueVariables = revenueEvidenceResolver.resolve(projectId);
+        Map<String, Object> currentIssueVariables = currentIssueEvidenceResolver.resolve(projectId);
 
         resolved.forEach((code, item) -> {
             if (item.value() == null || item.value().toString().isBlank()) {
@@ -154,6 +158,11 @@ public class RuleVariableAssembler {
             }
         });
         revenueVariables.forEach((key, value) -> {
+            if (key != null && value != null) {
+                variables.putIfAbsent(key, value);
+            }
+        });
+        currentIssueVariables.forEach((key, value) -> {
             if (key != null && value != null) {
                 variables.putIfAbsent(key, value);
             }
@@ -258,10 +267,12 @@ public class RuleVariableAssembler {
         }
         BizProjectArchive archive = loadArchive(projectId);
         metadata.forEach((code, indicator) -> {
-            if (resolved.containsKey(code) && hasValue(resolved.get(code).value())) {
+            if (!DOC_UNIT.equals(CATEGORY_DOC.get(indicator.getCategory())) && !isUnitCode(code)) {
                 return;
             }
-            if (!DOC_UNIT.equals(CATEGORY_DOC.get(indicator.getCategory())) && !isUnitCode(code)) {
+            ResolvedIndicator existing = resolved.get(code);
+            // 人工修正值代表审核员确认，优先级高于系统字段自动装配。
+            if (existing != null && existing.corrected() && hasValue(existing.value())) {
                 return;
             }
             String value = readProjectField(indicator.getFieldName(), project);
@@ -272,8 +283,12 @@ public class RuleVariableAssembler {
                     sourceDoc = "项目一户式档案";
                 }
             }
-            if (value != null) {
+            if (hasValue(value)) {
+                // UNIT 是系统填报口径：模型误提取或历史指标值不能挡住权威字段。
                 resolved.put(code, new ResolvedIndicator(value, sourceDoc, DOC_UNIT, false));
+            } else if (existing != null && !existing.corrected()) {
+                // 系统字段缺失时，不把文档提取值伪装成 @UNIT 权威值；交由规则输出依据不足。
+                resolved.remove(code);
             }
         });
     }
@@ -295,14 +310,14 @@ public class RuleVariableAssembler {
             return null;
         }
         Object value = switch (indicatorCode) {
-            case "UNIT-D02" -> archive.getInvestAmount();
-            case "UNIT-D05" -> archive.getBuildStatus();
-            case "UNIT-D06" -> archive.getStartDate();
-            case "UNIT-D14" -> archive.getPlanFinishDate();
-            case "UNIT-D15" -> archive.getCapitalRatio();
-            case "UNIT-D16" -> archive.getFundUsageRatio();
-            case "UNIT-D17" -> archive.getCapitalFlag();
-            case "UNIT-D18" -> archive.getIssuedAmount();
+            case "UNIT-002" -> archive.getInvestAmount();
+            case "UNIT-005" -> archive.getBuildStatus();
+            case "UNIT-006" -> archive.getStartDate();
+            case "UNIT-014" -> archive.getPlanFinishDate();
+            case "UNIT-015" -> archive.getCapitalRatio();
+            case "UNIT-016" -> archive.getFundUsageRatio();
+            case "UNIT-017" -> archive.getCapitalFlag();
+            case "UNIT-018" -> archive.getIssuedAmount();
             default -> null;
         };
         return value == null ? null : NodeSupport.text(value);

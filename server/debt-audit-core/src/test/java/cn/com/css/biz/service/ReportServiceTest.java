@@ -108,6 +108,16 @@ class ReportServiceTest {
     }
 
     @Test
+    @DisplayName("按复核项目预览时不存在报告则返回明确业务异常")
+    void shouldRejectMissingReportByRunProject() {
+        when(reportMapper.selectOne(any())).thenReturn(null);
+
+        assertThatThrownBy(() -> service.detailByRunProjectId(31L))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("尚未生成审核报告");
+    }
+
+    @Test
     @DisplayName("审核完成生成初稿：写入项目信息、审核明细与初稿水印")
     void shouldGenerateDraft() {
         BizTaskRunProject row = runningProject("PASS");
@@ -385,7 +395,8 @@ class ReportServiceTest {
         project.setUnit("城东开发区管委会");
         project.setBatch("2026 年第二批次");
         project.setApplyAmount(new java.math.BigDecimal("28500"));
-        project.setMaturity(10);
+        project.setMaterialCompleteness(100);
+        project.setBondTerm("20 年");
         return project;
     }
 

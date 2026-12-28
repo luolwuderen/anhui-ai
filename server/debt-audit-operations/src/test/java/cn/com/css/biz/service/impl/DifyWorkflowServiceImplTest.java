@@ -9,6 +9,7 @@ import cn.com.css.biz.dto.DifyRunRequest;
 import cn.com.css.biz.dto.DifyRunVO;
 import cn.com.css.biz.entity.BizWorkflowDifyRun;
 import cn.com.css.biz.mapper.BizWorkflowDifyRunMapper;
+import cn.com.css.biz.service.WorkflowDifyBindingService;
 import cn.com.css.common.exception.BizException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -16,8 +17,10 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
 import org.mockito.Mockito;
+import org.springframework.context.ApplicationEventPublisher;
 
 import java.util.Map;
+import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -30,6 +33,9 @@ class DifyWorkflowServiceImplTest {
     private DifyConfigProvider configProvider;
     private DifyWorkflowClient client;
     private BizWorkflowDifyRunMapper runMapper;
+    private WorkflowDifyBindingService bindingService;
+    private ApplicationEventPublisher eventPublisher;
+    private Executor executor;
     private DifyWorkflowServiceImpl service;
     private final ObjectMapper objectMapper = new ObjectMapper();
     private final AtomicReference<String> insertedStatus = new AtomicReference<>();
@@ -40,7 +46,12 @@ class DifyWorkflowServiceImplTest {
         configProvider = Mockito.mock(DifyConfigProvider.class);
         client = Mockito.mock(DifyWorkflowClient.class);
         runMapper = Mockito.mock(BizWorkflowDifyRunMapper.class);
-        service = new DifyWorkflowServiceImpl(configProvider, client, runMapper, objectMapper);
+        bindingService = Mockito.mock(WorkflowDifyBindingService.class);
+        eventPublisher = Mockito.mock(ApplicationEventPublisher.class);
+        executor = Runnable::run;
+        Mockito.when(bindingService.findDifyCredential(any())).thenReturn(null);
+        service = new DifyWorkflowServiceImpl(configProvider, client, runMapper, objectMapper,
+                bindingService, eventPublisher, executor);
         Mockito.when(runMapper.insert(any(BizWorkflowDifyRun.class))).thenAnswer(invocation -> {
             BizWorkflowDifyRun row = invocation.getArgument(0);
             row.setId(9L);
@@ -84,6 +95,40 @@ class DifyWorkflowServiceImplTest {
         assertThat(vo.getStatus()).isEqualTo("SUCCEEDED");
         assertThat(vo.getOutputs()).containsEntry("summary", "通过");
         assertThat(vo.getSteps()).hasSize(1);
+    }
+
+    @Test
+    @DisplayName("任务桥接异步提交：关联字段落库、补 project_id 入参并发布终态事件")
+    @SuppressWarnings("unchecked")
+    void shouldSubmitTaskRunAndPublishFinishedEvent() throws Exception {
+        Mockito.when(configProvider.current()).thenReturn(configured());
+        Mockito.when(client.runWorkflow(any(), any())).thenReturn(objectMapper.readTree("""
+                {"task_id":"t-2","workflow_run_id":"r-2","data":{"status":"succeeded",
+                 "outputs":{"conclusion":"FAIL","items_json":"[]"},"total_steps":9}}
+                """));
+
+        Long difyRunId = service.submitTaskRun(34L,
+                Map.of("projectId", 15, "taskRunId", 31),
+                "TASK_RUN_PROJECT", 83L);
+
+        assertThat(difyRunId).isEqualTo(9L);
+        ArgumentCaptor<BizWorkflowDifyRun> rowCaptor = ArgumentCaptor.forClass(BizWorkflowDifyRun.class);
+        verify(runMapper).insert(rowCaptor.capture());
+        assertThat(rowCaptor.getValue().getBizType()).isEqualTo("TASK_RUN_PROJECT");
+        assertThat(rowCaptor.getValue().getBizId()).isEqualTo(83L);
+
+        ArgumentCaptor<Map<String, Object>> inputsCaptor = ArgumentCaptor.forClass(Map.class);
+        verify(client).runWorkflow(any(), inputsCaptor.capture());
+        assertThat(inputsCaptor.getValue()).containsEntry("project_id", "15");
+
+        ArgumentCaptor<cn.com.css.biz.workflow.trigger.WorkflowRunFinishedEvent> eventCaptor =
+                ArgumentCaptor.forClass(cn.com.css.biz.workflow.trigger.WorkflowRunFinishedEvent.class);
+        verify(eventPublisher).publishEvent(eventCaptor.capture());
+        var event = eventCaptor.getValue();
+        assertThat(event.bizType()).isEqualTo("TASK_RUN_PROJECT");
+        assertThat(event.bizId()).isEqualTo(83L);
+        assertThat(event.status()).isEqualTo("SUCCESS");
+        assertThat(event.output()).containsEntry("conclusion", "FAIL");
     }
 
     @Test

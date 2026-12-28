@@ -1,11 +1,16 @@
 package cn.com.css.system.service.impl;
 
+import cn.com.css.auth.CurrentUserHolder;
+import cn.com.css.auth.LoginUser;
 import cn.com.css.common.exception.BizException;
 import cn.com.css.system.dto.DeptOverviewVO;
 import cn.com.css.system.dto.DeptRequest;
+import cn.com.css.system.dto.DeptSealLogVO;
 import cn.com.css.system.entity.SysDept;
+import cn.com.css.system.entity.SysDeptSealLog;
 import cn.com.css.system.entity.SysUser;
 import cn.com.css.system.mapper.SysDeptMapper;
+import cn.com.css.system.mapper.SysDeptSealLogMapper;
 import cn.com.css.system.mapper.SysUserMapper;
 import cn.com.css.system.service.DeptService;
 import cn.com.css.system.storage.FileStorageService;
@@ -32,6 +37,7 @@ public class DeptServiceImpl implements DeptService {
 
     private final SysDeptMapper deptMapper;
     private final SysUserMapper userMapper;
+    private final SysDeptSealLogMapper sealLogMapper;
     private final FileStorageService storage;
 
     @Override
@@ -151,13 +157,16 @@ public class DeptServiceImpl implements DeptService {
     @Override
     public String uploadSeal(Long id, MultipartFile file) {
         SysDept dept = requireDept(id);
-        String saved = storage.save(file, "dept-seal");
         String old = dept.getSealUrl();
+        String action = StringUtils.hasText(old)
+                ? SysDeptSealLog.ACTION_REPLACE : SysDeptSealLog.ACTION_UPLOAD;
+        String saved = storage.save(file, "dept-seal");
         dept.setSealUrl(saved);
         deptMapper.updateById(dept);
         if (StringUtils.hasText(old)) {
             storage.delete(old);
         }
+        recordSealLog(id, action);
         return saved;
     }
 
@@ -168,6 +177,28 @@ public class DeptServiceImpl implements DeptService {
             throw new BizException("该部门尚未上传印章");
         }
         return new SealFile(storage.resolve(dept.getSealUrl()), dept.getSealUrl());
+    }
+
+    @Override
+    public List<DeptSealLogVO> listSealLogs(Long id) {
+        requireDept(id);
+        List<SysDeptSealLog> rows = sealLogMapper.selectList(
+                new LambdaQueryWrapper<SysDeptSealLog>()
+                        .eq(SysDeptSealLog::getDeptId, id)
+                        .orderByDesc(SysDeptSealLog::getId)
+                        .last("LIMIT 3"));
+        List<DeptSealLogVO> result = new ArrayList<>();
+        for (SysDeptSealLog row : rows) {
+            DeptSealLogVO vo = new DeptSealLogVO();
+            vo.setId(row.getId());
+            vo.setDeptId(row.getDeptId());
+            vo.setAction(row.getAction());
+            vo.setOperatorId(row.getOperatorId());
+            vo.setOperatorName(row.getOperatorName());
+            vo.setCreateTime(row.getCreateTime());
+            result.add(vo);
+        }
+        return result;
     }
 
     @Transactional
@@ -181,6 +212,19 @@ public class DeptServiceImpl implements DeptService {
         dept.setSealUrl(null);
         deptMapper.updateById(dept);
         storage.delete(old);
+        recordSealLog(id, SysDeptSealLog.ACTION_REMOVE);
+    }
+
+    private void recordSealLog(Long deptId, String action) {
+        SysDeptSealLog log = new SysDeptSealLog();
+        log.setDeptId(deptId);
+        log.setAction(action);
+        LoginUser operator = CurrentUserHolder.getOrNull();
+        if (operator != null) {
+            log.setOperatorId(operator.getUserId());
+            log.setOperatorName(operator.getRealName());
+        }
+        sealLogMapper.insert(log);
     }
 
 

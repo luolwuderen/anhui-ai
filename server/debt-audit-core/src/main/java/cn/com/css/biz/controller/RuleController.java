@@ -5,12 +5,14 @@ import cn.com.css.biz.dto.AiTestRequest;
 import cn.com.css.biz.dto.AiTestResultVO;
 import cn.com.css.biz.dto.RuleBatchRequest;
 import cn.com.css.biz.dto.RuleCaseRunVO;
+import cn.com.css.biz.dto.RuleCategorySaveRequest;
 import cn.com.css.biz.dto.RuleDetailVO;
 import cn.com.css.biz.dto.RuleSaveRequest;
 import cn.com.css.biz.dto.RuleTestRequest;
 import cn.com.css.biz.dto.RuleTestResultVO;
 import cn.com.css.biz.dto.RuleTreeVO;
 import cn.com.css.biz.entity.BizRule;
+import cn.com.css.biz.entity.BizRuleCategory;
 import cn.com.css.biz.entity.BizRuleCase;
 import cn.com.css.biz.entity.BizRuleVersion;
 import cn.com.css.biz.service.RuleCaseService;
@@ -51,6 +53,35 @@ public class RuleController {
     @PreAuthorize("hasAnyAuthority('rule:list','rule:strategy')")
     public Result<List<RuleTreeVO.RuleLiteVO>> options() {
         return Result.ok(ruleService.options());
+    }
+
+    @GetMapping("/categories")
+    @PreAuthorize("hasAuthority('rule:list')")
+    public Result<List<RuleTreeVO.CategoryVO>> categories() {
+        return Result.ok(ruleService.categories());
+    }
+
+    @PostMapping("/categories")
+    @AuditLog(module = "规则分类", action = "新增规则分类")
+    @PreAuthorize("hasAuthority('rule:create')")
+    public Result<BizRuleCategory> createCategory(@RequestBody RuleCategorySaveRequest request) {
+        return Result.ok(ruleService.createCategory(request, CurrentUserHolder.get().getRealName()));
+    }
+
+    @PutMapping("/categories/{id}")
+    @AuditLog(module = "规则分类", action = "修改规则分类")
+    @PreAuthorize("hasAuthority('rule:update')")
+    public Result<BizRuleCategory> updateCategory(@PathVariable Long id,
+                                                  @RequestBody RuleCategorySaveRequest request) {
+        return Result.ok(ruleService.updateCategory(id, request, CurrentUserHolder.get().getRealName()));
+    }
+
+    @DeleteMapping("/categories/{id}")
+    @AuditLog(module = "规则分类", action = "删除规则分类")
+    @PreAuthorize("hasAuthority('rule:delete')")
+    public Result<Void> deleteCategory(@PathVariable Long id) {
+        ruleService.deleteCategory(id, CurrentUserHolder.get().getRealName());
+        return Result.ok();
     }
 
     @GetMapping("/{id}")

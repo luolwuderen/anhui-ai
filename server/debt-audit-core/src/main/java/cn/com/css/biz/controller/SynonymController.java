@@ -1,6 +1,7 @@
 package cn.com.css.biz.controller;
 
 import cn.com.css.auth.CurrentUserHolder;
+import cn.com.css.biz.dto.IndicatorOptionVO;
 import cn.com.css.biz.dto.SynonymSaveRequest;
 import cn.com.css.biz.dto.SynonymTrialRequest;
 import cn.com.css.biz.dto.SynonymTrialVO;
@@ -23,6 +24,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 @RestController
 @RequestMapping("/api/indicator/synonyms")
 @RequiredArgsConstructor
@@ -34,14 +37,23 @@ public class SynonymController {
     @PreAuthorize("hasAuthority('indicator:syn')")
     public Result<PageResult<BizIndicatorSynonym>> page(PageQuery query,
                                                         @RequestParam(required = false) String keyword,
+                                                        @RequestParam(required = false) String indicatorName,
+                                                        @RequestParam(required = false) String indicatorCode,
+                                                        @RequestParam(required = false) String word,
                                                         @RequestParam(required = false) String status) {
-        return Result.ok(synonymService.page(query, keyword, status));
+        return Result.ok(synonymService.page(query, keyword, indicatorName, indicatorCode, word, status));
     }
 
     @GetMapping("/stats")
     @PreAuthorize("hasAuthority('indicator:syn')")
     public Result<java.util.Map<String, Long>> stats() {
         return Result.ok(synonymService.stats());
+    }
+
+    @GetMapping("/indicator-options")
+    @PreAuthorize("hasAuthority('indicator:syn')")
+    public Result<List<IndicatorOptionVO>> indicatorOptions() {
+        return Result.ok(synonymService.availableIndicators());
     }
 
     @PostMapping

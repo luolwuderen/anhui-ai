@@ -1,5 +1,6 @@
 package cn.com.css.biz.dify;
 
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import cn.com.css.biz.dto.IndicatorGroupVO;
 import cn.com.css.biz.dto.IndicatorTreeVO;
 import cn.com.css.biz.dto.KbSearchResultVO;
@@ -9,7 +10,13 @@ import cn.com.css.biz.dto.ProjectVO;
 import cn.com.css.biz.dto.RuleTreeVO;
 import cn.com.css.biz.entity.BizIndicator;
 import cn.com.css.biz.entity.BizIndicatorValue;
+import cn.com.css.biz.entity.BizKbDoc;
+import cn.com.css.biz.entity.BizKbLib;
+import cn.com.css.biz.entity.BizParseTask;
 import cn.com.css.biz.entity.BizProjectFile;
+import cn.com.css.biz.mapper.BizKbDocMapper;
+import cn.com.css.biz.mapper.BizKbLibMapper;
+import cn.com.css.biz.mapper.BizParseTaskMapper;
 import cn.com.css.biz.service.IndicatorService;
 import cn.com.css.biz.service.IndicatorValueService;
 import cn.com.css.biz.service.KbService;
@@ -68,6 +75,15 @@ class DifyToolControllerTest {
 
     @Mock
     private KbService kbService;
+
+    @Mock
+    private BizKbLibMapper kbLibMapper;
+
+    @Mock
+    private BizKbDocMapper kbDocMapper;
+
+    @Mock
+    private BizParseTaskMapper parseTaskMapper;
 
     @InjectMocks
     private DifyToolController controller;
@@ -238,6 +254,62 @@ class DifyToolControllerTest {
     }
 
     @Test
+    @DisplayName("文件解析结果汇总项目知识库文本与解析任务，并按字符数截取摘要")
+    void shouldReturnParsedFiles() {
+        when(configProvider.current()).thenReturn(config(true, "secret-token"));
+        ProjectArchiveVO archive = new ProjectArchiveVO();
+        archive.setId(5L);
+        archive.setProjectName("示例债券项目");
+        when(projectService.archive(5L)).thenReturn(archive);
+
+        BizKbLib lib = new BizKbLib();
+        lib.setId(31L);
+        lib.setProjectId(5L);
+        when(kbLibMapper.selectList(any())).thenReturn(List.of(lib));
+
+        BizKbDoc doc = new BizKbDoc();
+        doc.setId(32L);
+        doc.setLibId(31L);
+        doc.setDocName("实施方案.txt");
+        doc.setStatus("INDEXED");
+        doc.setChunkCount(12);
+        doc.setContentText("0123456789ABCDEFG");
+        Page<BizKbDoc> docPage = new Page<>();
+        docPage.setRecords(List.of(doc));
+        when(kbDocMapper.selectPage(any(), any())).thenReturn(docPage);
+
+        BizParseTask task = new BizParseTask();
+        task.setId(9L);
+        task.setProjectId(5L);
+        task.setFileName("财评报告.pdf");
+        task.setStatus("SUCCESS");
+        task.setParseMethod("REAL");
+        Page<BizParseTask> taskPage = new Page<>();
+        taskPage.setRecords(List.of(task));
+        when(parseTaskMapper.selectPage(any(), any())).thenReturn(taskPage);
+
+        ResponseEntity<Object> response = controller.parsedFiles(5L, 10, "绩效评估,主管部门", "secret-token", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> body = body(response);
+        assertThat(body).containsEntry("libraryCount", 1)
+                .containsEntry("documentCount", 1)
+                .containsEntry("parseTaskCount", 1);
+        Map<?, ?> file = (Map<?, ?>) ((List<?>) body.get("items")).get(0);
+        assertThat(file.get("fileName")).isEqualTo("实施方案.txt");
+        assertThat(file.get("excerpt")).isEqualTo("0123456789");
+        assertThat(file.get("excerptTruncated")).isEqualTo(true);
+        List<?> keywordMatches = (List<?>) file.get("keywordMatches");
+        assertThat(keywordMatches).hasSize(2);
+        assertThat(((Map<?, ?>) keywordMatches.get(0)).get("keyword")).isEqualTo("绩效评估");
+        assertThat(((Map<?, ?>) keywordMatches.get(0)).get("found")).isEqualTo(false);
+        assertThat(file.get("metrics")).isInstanceOf(Map.class);
+        Map<?, ?> parseTask = (Map<?, ?>) ((List<?>) body.get("parseTasks")).get(0);
+        assertThat(parseTask.get("taskId")).isEqualTo(9L);
+        assertThat(parseTask.get("parseMethod")).isEqualTo("REAL");
+    }
+
+    @Test
     @DisplayName("规则清单平铺分组并保留分级与状态")
     void shouldReturnRules() {
         when(configProvider.current()).thenReturn(config(true, "secret-token"));
@@ -294,7 +366,7 @@ class DifyToolControllerTest {
     }
 
     @Test
-    @DisplayName("OpenAPI 描述包含 7 个工具与令牌安全方案，不含令牌明文")
+    @DisplayName("OpenAPI 描述包含 8 个工具与令牌安全方案，不含令牌明文")
     void shouldExposeOpenApiDocument() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
@@ -308,6 +380,7 @@ class DifyToolControllerTest {
                 .contains("/api/dify/tools/projects")
                 .contains("/api/dify/tools/projects/{projectId}/indicators")
                 .contains("/api/dify/tools/projects/{projectId}/materials")
+                .contains("/api/dify/tools/projects/{projectId}/parsed-files")
                 .contains("/api/dify/tools/projects/{projectId}\"")
                 .contains("/api/dify/tools/rules")
                 .contains("/api/dify/tools/indicators")

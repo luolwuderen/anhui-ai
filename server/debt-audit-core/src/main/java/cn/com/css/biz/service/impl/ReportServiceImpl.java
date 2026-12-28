@@ -126,6 +126,22 @@ public class ReportServiceImpl implements ReportService {
         return detail;
     }
 
+    @Transactional
+    @Override
+    public ReportDetailVO detailByRunProjectId(Long runProjectId) {
+        if (runProjectId == null) {
+            throw new BizException("复核项目参数不完整");
+        }
+        BizAuditReport report = reportMapper.selectOne(new LambdaQueryWrapper<BizAuditReport>()
+                .eq(BizAuditReport::getRunProjectId, runProjectId)
+                .orderByDesc(BizAuditReport::getId)
+                .last("LIMIT 1"));
+        if (report == null) {
+            throw new BizException("该复核项目尚未生成审核报告");
+        }
+        return detail(report.getId());
+    }
+
     @Override
     public String downloadFileName(Long reportId) {
         BizAuditReport report = require(reportId);

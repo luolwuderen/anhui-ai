@@ -31,7 +31,6 @@
             <th style="width: 13%">分析类型</th>
             <th style="width: 15%">资金投向领域</th>
             <th style="width: 13%">项目类型</th>
-            <th>关联规则</th>
             <th style="width: 62px">状态</th>
             <th style="width: 178px">操作</th>
           </tr>
@@ -46,13 +45,6 @@
             </td>
             <td><span class="tag blue">{{ fundFieldLabel(row.strategy.fundField) }}</span></td>
             <td>{{ projectTypeLabel(row.strategy.projectTypes) }}</td>
-            <td>
-              <div v-if="row.rules.length" class="rl-chips">
-                <span v-for="rule in row.rules.slice(0, 3)" :key="rule.code" class="rl-chip" :title="rule.name">{{ rule.code }}</span>
-                <span v-if="row.rules.length > 3" class="rl-more">+{{ row.rules.length - 3 }}</span>
-              </div>
-              <span v-else style="color: #9ca3af">未关联规则</span>
-            </td>
             <td>
               <span class="tag" :class="row.strategy.status === 'EFFECTIVE' ? 'green' : 'gray'">
                 {{ row.strategy.status === 'EFFECTIVE' ? '生效' : '停用' }}
@@ -71,7 +63,7 @@
               </template>
             </td>
           </tr>
-          <tr v-if="!rows.length"><td colspan="7" class="syn-empty">暂无符合条件的策略</td></tr>
+          <tr v-if="!rows.length"><td colspan="6" class="syn-empty">暂无符合条件的策略</td></tr>
         </tbody>
       </table>
       <div class="pager" style="margin-top: 10px">
@@ -225,27 +217,75 @@
     </div>
 
     <!-- 策略详情 -->
-    <div v-if="viewState.show" class="modal-mask" @click.self="viewState.show = false">
-      <div class="modal" style="width: 620px">
-        <div class="modal-head">策略详情：{{ viewState.row?.strategy?.name }}<span class="x" @click="viewState.show = false">✕</span></div>
-        <div class="modal-body">
-          <table class="rule-tb">
-            <tbody>
-              <tr><td style="width: 100px; color: #6b7280">策略名称</td><td>{{ viewState.row?.strategy?.name }}</td></tr>
-              <tr><td style="color: #6b7280">分析类型</td><td>{{ analysisLabels(viewState.row?.strategy?.analysisTypes) }}</td></tr>
-              <tr><td style="color: #6b7280">资金投向领域</td><td>{{ fundFieldLabel(viewState.row?.strategy?.fundField) }}</td></tr>
-              <tr><td style="color: #6b7280">项目类型</td><td>{{ projectTypeLabel(viewState.row?.strategy?.projectTypes) }}</td></tr>
-              <tr><td style="color: #6b7280">关联规则</td><td>
-                <div v-for="rule in viewState.row?.rules || []" :key="rule.code" style="margin-bottom: 3px">
-                  <b style="font-weight: 500">{{ rule.code }}</b> {{ rule.name }}
-                </div>
-                <span v-if="!(viewState.row?.rules || []).length" style="color: #9ca3af">未关联规则</span>
-              </td></tr>
-              <tr><td style="color: #6b7280">状态</td><td>{{ viewState.row?.strategy?.status === 'EFFECTIVE' ? '生效' : '停用' }}</td></tr>
-            </tbody>
-          </table>
+    <div v-if="viewState.show" class="modal-mask" @click.self="closeView">
+      <div class="modal strategy-detail-modal">
+        <div class="sd-head">
+          <span>策略详情：{{ viewState.row?.strategy?.name }}</span>
+          <span class="x" @click="closeView">✕</span>
         </div>
-        <div class="modal-foot"><button class="btn ghost" @click="viewState.show = false">关闭</button></div>
+        <div class="sd-body">
+          <div class="sd-row">
+            <div class="sd-label">策略名称</div>
+            <div class="sd-value">{{ viewState.row?.strategy?.name }}</div>
+          </div>
+          <div class="sd-row">
+            <div class="sd-label">分析类型</div>
+            <div class="sd-value">
+              <span
+                v-for="code in splitCodes(viewState.row?.strategy?.analysisTypes)"
+                :key="code"
+                class="tag purple sd-tag"
+              >{{ analysisLabel(code) }}</span>
+              <span v-if="!splitCodes(viewState.row?.strategy?.analysisTypes).length" class="sd-empty-text">—</span>
+            </div>
+          </div>
+          <div class="sd-row">
+            <div class="sd-label">资金投向领域</div>
+            <div class="sd-value">
+              <span class="tag blue sd-tag">{{ fundFieldLabel(viewState.row?.strategy?.fundField) }}</span>
+            </div>
+          </div>
+          <div class="sd-row sd-rules-row">
+            <div class="sd-label">关联规则</div>
+            <div class="sd-rules-main">
+              <div class="sd-rules-toolbar">
+                <span class="sd-rules-total">共 <b>{{ detailRules.length }}</b> 条</span>
+                <div v-if="detailGroups.length" class="sd-expand-actions">
+                  <a @click="expandAllDetailGroups">展开全部</a>
+                  <a @click="collapseAllDetailGroups">收起全部</a>
+                </div>
+              </div>
+              <div v-if="detailGroups.length" class="sd-groups">
+                <div v-for="group in detailGroups" :key="group.code" class="sd-group">
+                  <div class="sd-group-head" @click="toggleDetailGroup(group.code)">
+                    <span class="sd-group-arrow">{{ detailCollapsed[group.code] ? '▸' : '▾' }}</span>
+                    <span class="sd-group-name">{{ analysisLabel(group.code) }}</span>
+                    <span class="sd-group-count">{{ group.rules.length }}</span>
+                  </div>
+                  <div v-show="!detailCollapsed[group.code]" class="sd-group-body">
+                    <div v-for="rule in group.rules" :key="rule.id || rule.code" class="sd-rule-item">
+                      <span class="sd-rule-code">{{ rule.code }}</span>
+                      <span class="sd-rule-name">{{ rule.name }}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+              <div v-else class="sd-rules-empty">未关联规则</div>
+            </div>
+          </div>
+          <div class="sd-row sd-status-row">
+            <div class="sd-label">状态</div>
+            <div class="sd-value">
+              <span class="tag sd-status-tag" :class="viewState.row?.strategy?.status === 'EFFECTIVE' ? 'green' : 'gray'">
+                {{ viewState.row?.strategy?.status === 'EFFECTIVE' ? '生效' : '停用' }}
+              </span>
+            </div>
+          </div>
+        </div>
+        <div class="sd-foot">
+          <button class="btn ghost sd-close-btn" @click="closeView">关闭</button>
+          <button class="btn primary sd-close-btn" @click="closeView">关闭</button>
+        </div>
       </div>
     </div>
 
@@ -323,6 +363,7 @@ const editState = reactive({
   remark: ''
 })
 const viewState = reactive({ show: false, row: null as any })
+const detailCollapsed = reactive<Record<string, boolean>>({})
 const excludeState = reactive({
   show: false,
   saving: false,
@@ -347,6 +388,51 @@ const pickerGroups = computed(() => {
   })
   return Array.from(map.values())
 })
+
+const detailRules = computed<any[]>(() => viewState.row?.rules || [])
+
+const detailGroups = computed(() => {
+  const strategyTypes = splitCodes(viewState.row?.strategy?.analysisTypes)
+  const order = analysisOptions.value.map((item) => item.code)
+  const map = new Map<string, { code: string; rules: any[] }>()
+
+  detailRules.value.forEach((rule) => {
+    const code = rule.analysisType || strategyTypes[0] || 'UNCLASSIFIED'
+    if (!map.has(code)) {
+      map.set(code, { code, rules: [] })
+    }
+    map.get(code)!.rules.push(rule)
+  })
+
+  return Array.from(map.values()).sort((left, right) => {
+    const leftIndex = order.indexOf(left.code)
+    const rightIndex = order.indexOf(right.code)
+    return (leftIndex === -1 ? Number.MAX_SAFE_INTEGER : leftIndex)
+      - (rightIndex === -1 ? Number.MAX_SAFE_INTEGER : rightIndex)
+  })
+})
+
+function expandAllDetailGroups() {
+  detailGroups.value.forEach((group) => {
+    detailCollapsed[group.code] = false
+  })
+}
+
+function collapseAllDetailGroups() {
+  detailGroups.value.forEach((group) => {
+    detailCollapsed[group.code] = true
+  })
+}
+
+function toggleDetailGroup(code: string) {
+  detailCollapsed[code] = !detailCollapsed[code]
+}
+
+function resetDetailGroups() {
+  Object.keys(detailCollapsed).forEach((code) => {
+    delete detailCollapsed[code]
+  })
+}
 
 onMounted(async () => {
   document.addEventListener('click', closeRulePicker)
@@ -437,7 +523,7 @@ function openEdit(row?: any) {
     id: null,
     name: '',
     fundField: 'MUNICIPAL',
-    analysisTypes: ['CONSISTENCY'],
+    analysisTypes: ['COMPLETENESS'],
     projectTypes: [],
     ruleIds: [],
     remark: '',
@@ -524,8 +610,13 @@ async function removeRow(row: any) {
 }
 
 function openView(row: any) {
+  resetDetailGroups()
   viewState.row = row
   viewState.show = true
+}
+
+function closeView() {
+  viewState.show = false
 }
 
 async function doResolve() {
@@ -585,12 +676,17 @@ function analysisLabel(code?: string) {
   return analysisOptions.value.find((item) => item.code === code)?.name || code || '—'
 }
 
-function analysisLabels(value?: string) {
-  return splitCodes(value).map(analysisLabel).join('、') || '—'
-}
-
 function analysisTag(code: string) {
-  return code === 'CONSISTENCY' ? 'blue' : code === 'COMPLIANCE' ? 'green' : 'amber'
+  const tagMap: Record<string, string> = {
+    COMPLETENESS: 'blue',
+    NECESSITY: 'purple',
+    FEASIBILITY: 'green',
+    MATURITY: 'amber',
+    ECONOMY: 'amber',
+    RATIONALITY: 'blue',
+    COMPLIANCE: 'green'
+  }
+  return tagMap[code] || 'gray'
 }
 
 function fundFieldLabel(code?: string) {
@@ -616,3 +712,260 @@ function formatTime(value?: string) {
   return value ? String(value).replace('T', ' ').slice(0, 16) : '—'
 }
 </script>
+
+<style scoped>
+.strategy-detail-modal {
+  width: 824px;
+  max-width: calc(100vw - 48px);
+  max-height: 86vh;
+  border-radius: 16px;
+}
+
+.sd-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex: none;
+  padding: 24px 28px 18px;
+  border-bottom: 1px solid #f1f4f8;
+  color: #1f2937;
+  font-size: 18px;
+  font-weight: 700;
+  line-height: 26px;
+}
+
+.sd-head .x {
+  padding: 0 2px;
+  color: #6b7280;
+  font-size: 20px;
+  font-weight: 400;
+  cursor: pointer;
+}
+
+.sd-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 0 28px;
+}
+
+.sd-row {
+  display: grid;
+  grid-template-columns: 112px minmax(0, 1fr);
+  column-gap: 16px;
+  align-items: center;
+  padding: 13px 0;
+  border-bottom: 1px solid #f1f4f8;
+}
+
+.sd-label {
+  color: #6b7280;
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.sd-value {
+  min-width: 0;
+  color: #374151;
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.sd-tag {
+  padding: 3px 12px;
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.sd-rules-row {
+  align-items: start;
+  padding-top: 18px;
+  padding-bottom: 18px;
+}
+
+.sd-rules-main {
+  min-width: 0;
+}
+
+.sd-rules-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-bottom: 14px;
+}
+
+.sd-rules-total {
+  color: #1f2937;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.sd-rules-total b {
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.sd-expand-actions {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+}
+
+.sd-expand-actions a {
+  color: #1683bd;
+  font-size: 14px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sd-groups {
+  padding: 14px 18px 16px;
+  border: 1px solid #e2edf4;
+  border-radius: 12px;
+  background: #f8fbfd;
+}
+
+.sd-group + .sd-group {
+  margin-top: 10px;
+}
+
+.sd-group-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sd-group-arrow {
+  width: 12px;
+  color: #8a98a6;
+  font-size: 12px;
+  text-align: center;
+}
+
+.sd-group-name {
+  color: #0c447c;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 24px;
+}
+
+.sd-group-count {
+  min-width: 25px;
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #e8f3fa;
+  color: #2b87bd;
+  font-size: 13px;
+  line-height: 22px;
+  text-align: center;
+}
+
+.sd-group-body {
+  position: relative;
+  margin-left: 5px;
+  padding: 5px 0 3px 25px;
+}
+
+.sd-group-body::before {
+  content: '';
+  position: absolute;
+  top: 10px;
+  bottom: 10px;
+  left: 7px;
+  border-left: 1px dashed #d3e1ea;
+}
+
+.sd-rule-item {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 42px;
+}
+
+.sd-rule-code {
+  flex: none;
+  min-width: 78px;
+  padding: 4px 10px;
+  border: 1px solid #d7e9f5;
+  border-radius: 6px;
+  background: #edf6fc;
+  color: #2b8ec4;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 13px;
+  line-height: 20px;
+  text-align: center;
+}
+
+.sd-rule-name {
+  min-width: 0;
+  color: #374151;
+  font-size: 15px;
+  line-height: 24px;
+}
+
+.sd-rules-empty,
+.sd-empty-text {
+  color: #9ca3af;
+  font-size: 14px;
+}
+
+.sd-status-row {
+  border-bottom: 0;
+}
+
+.sd-status-tag {
+  padding: 3px 13px;
+  font-size: 12.5px;
+  line-height: 20px;
+}
+
+.sd-foot {
+  display: flex;
+  justify-content: flex-end;
+  gap: 14px;
+  flex: none;
+  padding: 22px 28px 24px;
+}
+
+.sd-close-btn {
+  min-width: 92px;
+  height: 44px;
+  border-radius: 12px;
+  font-size: 16px;
+}
+
+.sd-foot .btn.primary {
+  background: #39a8dd;
+  box-shadow: none;
+}
+
+.sd-foot .btn.primary:hover {
+  background: #2698ce;
+}
+
+@media (max-width: 900px) {
+  .strategy-detail-modal {
+    width: calc(100vw - 28px);
+  }
+
+  .sd-head,
+  .sd-foot {
+    padding-left: 18px;
+    padding-right: 18px;
+  }
+
+  .sd-body {
+    padding: 0 18px;
+  }
+
+  .sd-row {
+    grid-template-columns: 92px minmax(0, 1fr);
+  }
+
+  .sd-expand-actions {
+    gap: 14px;
+  }
+}
+</style>

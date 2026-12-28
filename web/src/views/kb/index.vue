@@ -5,25 +5,50 @@
       <div class="kb-layout">
         <div class="kb-side">
           <div class="kb-side-list">
-            <div class="kb-sub" :class="{ on: !currentLibId }" @click="selectLib(null)">
-              <div class="n">
-                <i></i>
-                <span class="t">全部知识库</span>
-                <em>{{ totalFiles }}</em>
+            <div class="kb-sub kb-all" :class="{ on: !currentLibId }" @click="selectLib(null)">
+              <div class="n kb-node-card">
+                <svg class="kb-folder-icon" viewBox="0 0 20 20" aria-hidden="true">
+                  <path d="M2 6.2C2 5.54 2.54 5 3.2 5h3.05c.4 0 .78.16 1.06.44l1.06 1.06h8.43c.66 0 1.2.54 1.2 1.2V8H2V6.2Z" fill="currentColor" opacity=".72" />
+                  <path d="M2 7.2h16v7.1c0 .94-.76 1.7-1.7 1.7H3.7c-.94 0-1.7-.76-1.7-1.7V7.2Z" fill="currentColor" />
+                </svg>
+                <span class="t">全部</span>
+                <em>{{ rootLibCount }} 个库</em>
               </div>
             </div>
             <div
               v-for="row in libRows"
               :key="row.lib.id"
-              class="kb-sub"
+              class="kb-sub kb-tree-row"
               :class="{ on: currentLibId === row.lib.id }"
-              :style="{ paddingLeft: row.depth * 14 + 'px' }"
               @click="selectLib(row.lib.id)"
             >
-              <div class="n">
-                <i :class="{ off: row.lib.status !== 'ENABLED' }"></i>
+              <span class="kb-guides">
+                <span v-for="level in row.level" :key="level" class="kb-guide">
+                  <i
+                    v-if="level < row.level && row.ancestorContinue[level - 1]"
+                    class="kb-guide-line"
+                  ></i>
+                  <template v-else-if="level === row.level">
+                    <i
+                      class="kb-guide-v"
+                      :class="{ first: row.isFirst, last: row.isLast, only: row.isOnly }"
+                    ></i>
+                    <i class="kb-guide-h"></i>
+                  </template>
+                </span>
+              </span>
+              <div class="n kb-node-card">
+                <svg
+                  class="kb-folder-icon"
+                  :class="{ off: row.lib.status !== 'ENABLED' }"
+                  viewBox="0 0 20 20"
+                  aria-hidden="true"
+                >
+                  <path d="M2 6.2C2 5.54 2.54 5 3.2 5h3.05c.4 0 .78.16 1.06.44l1.06 1.06h8.43c.66 0 1.2.54 1.2 1.2V8H2V6.2Z" fill="currentColor" opacity=".72" />
+                  <path d="M2 7.2h16v7.1c0 .94-.76 1.7-1.7 1.7H3.7c-.94 0-1.7-.76-1.7-1.7V7.2Z" fill="currentColor" />
+                </svg>
                 <span class="t">{{ row.lib.name }}</span>
-                <em>{{ row.lib.fileCount || 0 }}</em>
+                <em>{{ libCountText(row) }}</em>
               </div>
             </div>
           </div>
@@ -59,11 +84,6 @@
               >
                 项目成员
               </button>
-              <button v-if="currentLib" v-perm="'kb:index'" class="btn ghost small" @click="openLibSlice">
-                库切片配置
-              </button>
-              <button class="btn ghost small" @click="openStrategy">切片策略</button>
-              <button class="btn ghost small" @click="openCache">检索缓存</button>
               <button
                 v-if="currentLib"
                 v-perm="'kb:update'"
@@ -777,8 +797,20 @@ function onScopeChange() {
     createLibState.parentId = projectRootLib.value?.id || 0
   }
 }
-const libRows = computed(() => {
-  const rows: Array<{ lib: any; depth: number }> = []
+type LibTreeRow = {
+  lib: any
+  depth: number
+  level: number
+  childCount: number
+  hasChildren: boolean
+  isFirst: boolean
+  isLast: boolean
+  isOnly: boolean
+  ancestorContinue: boolean[]
+}
+
+const libRows = computed<LibTreeRow[]>(() => {
+  const rows: LibTreeRow[] = []
   const children = new Map<number, any[]>()
   libs.value.forEach((lib: any) => {
     const pid = lib.parentId || 0
@@ -787,25 +819,64 @@ const libRows = computed(() => {
     }
     children.get(pid)!.push(lib)
   })
+  const rootRank = (lib: any) => (lib.type === '项目' || lib.scope === 'PROJECT' ? 1 : 0)
+  children.set(
+    0,
+    [...(children.get(0) || [])].sort((a, b) => rootRank(a) - rootRank(b) || a.id - b.id)
+  )
   const walked = new Set<number>()
-  const walk = (pid: number, depth: number) => {
-    ;(children.get(pid) || []).forEach((lib: any) => {
+  const walk = (pid: number, depth: number, ancestorContinue: boolean[]) => {
+    const siblings = children.get(pid) || []
+    siblings.forEach((lib: any, index: number) => {
       if (walked.has(lib.id)) {
         return
       }
       walked.add(lib.id)
-      rows.push({ lib, depth })
-      walk(lib.id, depth + 1)
+      const childCount = children.get(lib.id)?.length || 0
+      const isFirst = index === 0
+      const isLast = index === siblings.length - 1
+      rows.push({
+        lib,
+        depth,
+        level: depth + 1,
+        childCount,
+        hasChildren: childCount > 0,
+        isFirst,
+        isLast,
+        isOnly: isFirst && isLast,
+        ancestorContinue
+      })
+      walk(lib.id, depth + 1, [...ancestorContinue, !isLast])
     })
   }
-  walk(0, 0)
+  walk(0, 0, [])
   libs.value.forEach((lib: any) => {
     if (!walked.has(lib.id)) {
-      rows.push({ lib, depth: 0 })
+      rows.push({
+        lib,
+        depth: 0,
+        level: 1,
+        childCount: children.get(lib.id)?.length || 0,
+        hasChildren: (children.get(lib.id)?.length || 0) > 0,
+        isFirst: true,
+        isLast: true,
+        isOnly: true,
+        ancestorContinue: []
+      })
     }
   })
   return rows
 })
+
+const rootLibCount = computed(() => libRows.value.filter((row) => row.depth === 0).length)
+
+function libCountText(row: LibTreeRow) {
+  if (row.hasChildren) {
+    return `${row.childCount} 个库`
+  }
+  const fileCount = row.lib.fileCount || 0
+  return row.depth > 0 ? `${fileCount} 文件` : String(fileCount)
+}
 const memberState = reactive({
   show: false,
   saving: false,
@@ -1357,6 +1428,8 @@ async function submitMembers() {
   }
 }
 
+defineExpose({ openStrategy, openCache, openLibSlice })
+
 onMounted(async () => {
   await loadLibs()
   const queryLibId = Number(route.query.libId)
@@ -1451,5 +1524,98 @@ onMounted(async () => {
   height: 32px;
   font-size: 12.5px;
   color: #374151;
+}
+
+.kb-layout {
+  grid-template-columns: 292px minmax(0, 1fr);
+}
+
+.kb-all .kb-node-card {
+  padding-left: 12px;
+  background: #f0f7fd;
+}
+
+.kb-all.on .kb-node-card {
+  background: #eaf4fd;
+  box-shadow: inset 0 0 0 1px #c7ddf1;
+}
+
+.kb-tree-row {
+  align-items: stretch;
+}
+
+.kb-guides {
+  display: flex;
+  flex: none;
+  align-self: stretch;
+}
+
+.kb-guide {
+  position: relative;
+  width: 18px;
+  flex: none;
+}
+
+.kb-guide-line,
+.kb-guide-v,
+.kb-guide-h {
+  display: block;
+  background: #dbe5ef;
+  font-style: normal;
+}
+
+.kb-guide-line,
+.kb-guide-v {
+  position: absolute;
+  left: 8px;
+  width: 1px;
+  top: 0;
+  bottom: 0;
+}
+
+.kb-guide-v.first {
+  top: 50%;
+}
+
+.kb-guide-v.last {
+  bottom: 50%;
+}
+
+.kb-guide-v.only {
+  display: none;
+}
+
+.kb-guide-h {
+  position: absolute;
+  left: 8px;
+  top: 50%;
+  width: 9px;
+  height: 1px;
+}
+
+.kb-node-card {
+  height: 38px;
+  padding-top: 0 !important;
+  padding-bottom: 0 !important;
+  gap: 8px !important;
+}
+
+.kb-folder-icon {
+  width: 17px;
+  height: 17px;
+  flex: none;
+  color: #8fc1e9;
+}
+
+.kb-folder-icon.off {
+  color: #c8d1dc;
+}
+
+.kb-tree-row.on .kb-folder-icon {
+  color: #2f86d1;
+}
+
+.kb-node-card em {
+  white-space: nowrap;
 }
 </style>

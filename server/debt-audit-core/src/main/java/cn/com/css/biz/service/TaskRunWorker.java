@@ -87,7 +87,7 @@ public class TaskRunWorker {
 
             BizProject project = projects.get(row.getProjectId());
             extractIndicators(run, project);
-            row.setStatus(decide(project == null ? null : project.getMaturity()));
+            row.setStatus(decide(project == null ? null : project.getMaterialCompleteness()));
             row.setProgress(100);
             row.setEndTime(LocalDateTime.now());
             reviewItemFactory.createFor(row);
@@ -175,8 +175,8 @@ public class TaskRunWorker {
     /**
      * 资料完整度判定：80% 及以上建议通过，50% 及以上依据不足，其余建议不通过。
      */
-    public static String decide(Integer maturity) {
-        int value = maturity == null ? 0 : maturity;
+    public static String decide(Integer materialCompleteness) {
+        int value = materialCompleteness == null ? 0 : materialCompleteness;
         if (value >= 80) {
             return BizTaskRunProject.STATUS_PASS;
         }

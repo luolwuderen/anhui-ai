@@ -25,7 +25,7 @@ public final class TenantTables {
             "biz_quality_sample",
             "biz_rag_eval_batch", "biz_rag_eval_case", "biz_rag_eval_detail",
             "biz_report_annotation", "biz_report_template", "biz_report_template_version",
-            "biz_rule", "biz_rule_case", "biz_rule_conclusion_elem", "biz_rule_conclusion_item",
+            "biz_rule", "biz_rule_category", "biz_rule_case", "biz_rule_conclusion_elem", "biz_rule_conclusion_item",
             "biz_rule_ocr_item", "biz_rule_project_rule", "biz_rule_risk_rule",
             "biz_rule_seal_item", "biz_rule_strategy", "biz_rule_strategy_rel", "biz_rule_version",
             "biz_sensitive_word", "biz_sync_cursor", "biz_sync_log", "biz_sync_log_item", "biz_sync_result",

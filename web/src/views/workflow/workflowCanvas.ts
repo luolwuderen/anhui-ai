@@ -1,14 +1,14 @@
 import type { DictItem } from '@/utils/dict'
 import type { WorkflowDefinition, WorkflowEdge, WorkflowIssue, WorkflowNode } from '@/api/workflow'
 
-export const NODE_WIDTH = 204
-export const NODE_HEIGHT = 104
+export const NODE_WIDTH = 240
+export const NODE_HEIGHT = 126
 export const CANVAS_WIDTH = 2400
 export const CANVAS_HEIGHT = 1000
 
 const START_X = 16
 const START_Y = 110
-const COL_GAP = 40
+const COL_GAP = 56
 const ROW_GAP = 26
 
 /** 节点库分组：分组为界面结构，节点名称与颜色均取自字典 workflow_node_type */
@@ -16,6 +16,7 @@ export const NODE_GROUPS: Array<{ name: string; items: string[] }> = [
   { name: '材料接入与解析', items: ['input', 'file', 'fmt', 'ocr', 'parse'] },
   { name: '知识与指标', items: ['kb', 'rag', 'ragq', 'extract', 'expert'] },
   { name: '智能研判', items: ['rule', 'ai'] },
+  { name: '通用工具', items: ['http', 'template', 'aggregator', 'assigner', 'listop'] },
   { name: '外部编排', items: ['dify'] },
   { name: '流程控制', items: ['cond', 'fork', 'agg', 'subflow'] },
   { name: '输出', items: ['output'] }
@@ -39,7 +40,12 @@ export const NODE_ICONS: Record<string, string> = {
   agg: '⊕',
   output: '⇤',
   subflow: '⧉',
-  dify: '⚡'
+  dify: '⚡',
+  http: '↗',
+  template: '❞',
+  aggregator: '⫶',
+  assigner: '↦',
+  listop: '≡'
 }
 
 export const NODE_DESCRIPTIONS: Record<string, string> = {
@@ -60,7 +66,12 @@ export const NODE_DESCRIPTIONS: Record<string, string> = {
   agg: '汇总各分支结论 · 风险等级判定',
   output: '结构化结论回传中间库 · 审核报告生成',
   subflow: '复用已发布流程 · 支持最多 5 层嵌套',
-  dify: '调用 Dify 工作流应用 · 按输入模板传参并回填出参'
+  dify: '调用 Dify 工作流应用 · 按输入模板传参并回填出参',
+  http: '调用 HTTP/HTTPS 接口 · 请求头、JSON/文本 Body 与响应解析',
+  template: '用上游变量渲染文本、JSON 或报告片段模板',
+  aggregator: '从多个上游变量中选择第一个非空值并统一输出',
+  assigner: '把来源字段或默认值写入新的上下文变量',
+  listop: '对数组取值、计数、拼接或截取'
 }
 
 /** 连线参数映射：上游节点可输出字段（界面词表，非枚举） */
@@ -81,6 +92,11 @@ export const OUT_FIELDS: Record<string, string[]> = {
   output: ['回传状态回执', '报告文件'],
   subflow: ['子流程输出'],
   dify: ['Dify 工作流出参', 'Dify 运行编号'],
+  http: ['HTTP 状态码', '响应体', 'JSON 响应', '响应头'],
+  template: ['渲染文本 text'],
+  aggregator: ['聚合值', '来源值映射', '命中来源键'],
+  assigner: ['赋值后的变量'],
+  listop: ['列表处理结果', '列表数量'],
   _def: ['上游节点输出']
 }
 
@@ -101,6 +117,11 @@ export const IN_FIELDS: Record<string, string[]> = {
   output: ['结论数据', '报告数据'],
   subflow: ['子流程入参'],
   dify: ['项目标识', '正文片段', '检索问题', '输入模板变量'],
+  http: ['URL/请求头/Body 中的模板变量'],
+  template: ['模板变量'],
+  aggregator: ['多个候选来源字段'],
+  assigner: ['来源字段与默认值'],
+  listop: ['待处理数组字段'],
   _def: ['本节点入参']
 }
 

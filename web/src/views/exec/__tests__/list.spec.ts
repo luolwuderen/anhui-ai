@@ -187,7 +187,7 @@ beforeEach(() => {
           projectName: '城东产业园区基础设施建设项目',
           projectCode: 'CZB-2026-0301',
           projectType: '产业园区基础设施',
-          maturity: 100,
+          materialCompleteness: 100,
           status: 'PASS',
           reviewStatus: 'PENDING'
         }

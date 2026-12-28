@@ -35,7 +35,7 @@ class ProjectServiceRegionFilterTest {
     @BeforeEach
     void setUp() {
         projectService = new ProjectServiceImpl(projectMapper, null, null, null, null,
-                null, null, null, null, null, regionService);
+                null, null, null, null, null, regionService, null);
     }
 
     @Test

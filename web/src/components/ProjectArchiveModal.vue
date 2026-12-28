@@ -114,6 +114,7 @@
                 </tr>
               </tbody>
             </table>
+            <ProjectFinancePanel :project-id="projectId" />
           </div>
 
           <div v-if="active === 'declare'" class="yh-pane active">
@@ -176,6 +177,7 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from 'vue'
 import { fetchProjectArchive } from '@/api/project'
+import ProjectFinancePanel from './ProjectFinancePanel.vue'
 import { toast } from '@/utils/feedback'
 
 const props = defineProps<{ projectId: number }>()

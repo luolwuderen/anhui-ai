@@ -18,6 +18,10 @@ public class BizWorkflowDifyRun {
     private Long id;
     private String runNo;
     private Long workflowId;
+    /** 业务关联类型，例如 TASK_RUN_PROJECT；手工运行为空。 */
+    private String bizType;
+    /** 业务关联 ID，例如 biz_task_run_project.id。 */
+    private Long bizId;
     private String appId;
     private String taskId;
     private String difyRunId;

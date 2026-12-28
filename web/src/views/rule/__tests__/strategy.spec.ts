@@ -40,14 +40,14 @@ const pageResult = {
       strategy: {
         id: 1,
         name: '跨文档关键数值一致性',
-        analysisTypes: 'CONSISTENCY',
+        analysisTypes: 'COMPLETENESS',
         fundField: 'MUNICIPAL',
         projectTypes: null,
         status: 'EFFECTIVE'
       },
       rules: [
-        { id: 6, code: 'R-2026-012', name: '项目总投资一致性校验', ruleType: 'CODE', status: 'EFFECTIVE' },
-        { id: 8, code: 'R-2026-018', name: '本息覆盖倍数合规校验', ruleType: 'CODE', status: 'EFFECTIVE' }
+        { id: 6, code: 'R-2026-012', name: '项目总投资一致性校验', analysisType: 'COMPLETENESS', ruleType: 'CODE', status: 'EFFECTIVE' },
+        { id: 8, code: 'R-2026-018', name: '本息覆盖倍数合规校验', analysisType: 'COMPLETENESS', ruleType: 'CODE', status: 'EFFECTIVE' }
       ]
     }
   ]
@@ -56,17 +56,25 @@ const pageResult = {
 const tree = {
   groups: [
     {
-      analysisType: 'CONSISTENCY',
+      analysisType: 'RATIONALITY',
       rules: [
-        { id: 6, code: 'R-2026-012', name: '项目总投资一致性校验', analysisType: 'CONSISTENCY', ruleType: 'CODE', status: 'EFFECTIVE' },
-        { id: 8, code: 'R-2026-018', name: '本息覆盖倍数合规校验', analysisType: 'CONSISTENCY', ruleType: 'CODE', status: 'EFFECTIVE' }
+        { id: 6, code: 'R-2026-012', name: '项目总投资一致性校验', analysisType: 'RATIONALITY', ruleType: 'CODE', status: 'EFFECTIVE' },
+        { id: 8, code: 'R-2026-018', name: '本息覆盖倍数合规校验', analysisType: 'FEASIBILITY', ruleType: 'CODE', status: 'EFFECTIVE' }
       ]
     }
   ]
 }
 
 const dictMap = {
-  rule_analysis_type: [{ code: 'CONSISTENCY', name: '一致性' }],
+  rule_analysis_type: [
+    { code: 'COMPLETENESS', name: '完整性' },
+    { code: 'NECESSITY', name: '必要性' },
+    { code: 'FEASIBILITY', name: '可行性' },
+    { code: 'MATURITY', name: '成熟度' },
+    { code: 'ECONOMY', name: '经济性' },
+    { code: 'RATIONALITY', name: '合理性' },
+    { code: 'COMPLIANCE', name: '合规性' }
+  ],
   project_type: [{ code: 'NEW', name: '新建项目' }],
   fund_field: [{ code: 'MUNICIPAL', name: '市政和产业园区基础设施' }],
   rule_status: [
@@ -111,14 +119,49 @@ beforeEach(() => {
 })
 
 describe('评审策略管理页', () => {
-  it('渲染策略列表、关联规则与统计', async () => {
+  it('策略列表不展示关联规则列，但保留关联规则统计', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
     expect(wrapper.text()).toContain('跨文档关键数值一致性')
-    expect(wrapper.findAll('.rl-chip').map((chip) => chip.text())).toContain('R-2026-012')
+    const headers = wrapper.findAll('thead th').map((header) => header.text())
+    expect(headers).not.toContain('关联规则')
+    expect(wrapper.find('.rl-chips').exists()).toBe(false)
+    expect(wrapper.text()).not.toContain('未关联规则')
     expect(wrapper.text()).toContain('共 1 条策略')
     expect(wrapper.text()).toContain('关联规则 2 条')
+  })
+
+  it('查看弹窗按分析类型分组展示规则，并支持展开收起', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const viewLink = wrapper.findAll('a').find((link) => link.text() === '查看')
+    await viewLink!.trigger('click')
+    await flushPromises()
+
+    const modal = wrapper.find('.strategy-detail-modal')
+    expect(modal.exists()).toBe(true)
+    expect(modal.find('.sd-rules-total').text()).toContain('2')
+    expect(modal.find('.sd-group-name').text()).toBe('完整性')
+    expect(modal.find('.sd-group-count').text()).toBe('2')
+    expect(modal.text()).toContain('R-2026-012')
+    expect(modal.text()).toContain('项目总投资一致性校验')
+    expect(modal.text()).not.toContain('项目类型')
+    expect(modal.findAll('.sd-close-btn').map((button) => button.text())).toEqual(['关闭', '关闭'])
+
+    const groupBody = modal.find('.sd-group-body')
+    expect(groupBody.attributes('style') || '').not.toContain('display: none')
+
+    await modal.findAll('.sd-expand-actions a')[1].trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(groupBody.attributes('style') || '').toContain('display: none')
+    expect(modal.find('.sd-group-arrow').text()).toBe('▸')
+
+    await modal.findAll('.sd-expand-actions a')[0].trigger('click')
+    await wrapper.vm.$nextTick()
+    expect(groupBody.attributes('style') || '').not.toContain('display: none')
+    expect(modal.find('.sd-group-arrow').text()).toBe('▾')
   })
 
   it('停用策略调用状态接口并刷新列表', async () => {

@@ -1,15 +1,19 @@
 package cn.com.css.biz.service;
 
 import cn.com.css.auth.LoginUser;
+import cn.com.css.biz.dto.ReportDetailVO;
 import cn.com.css.biz.dto.ReviewBatchRequest;
 import cn.com.css.biz.dto.ReviewDetailVO;
 import cn.com.css.biz.dto.ReviewItemConfirmRequest;
+import cn.com.css.biz.dto.ReviewItemVO;
 import cn.com.css.biz.dto.ReviewProjectVO;
 import cn.com.css.biz.dto.ReviewSubmitRequest;
 import cn.com.css.biz.dto.ReviewTaskVO;
+import cn.com.css.biz.entity.BizRuleConclusionElem;
 import cn.com.css.biz.entity.BizTask;
 import cn.com.css.biz.entity.BizTaskRunProject;
 import cn.com.css.biz.entity.BizTaskRunProjectItem;
+import cn.com.css.biz.mapper.BizRuleConclusionElemMapper;
 import cn.com.css.biz.mapper.BizTaskRunProjectItemMapper;
 import cn.com.css.biz.mapper.BizTaskRunProjectMapper;
 import cn.com.css.biz.service.impl.ReviewServiceImpl;
@@ -17,7 +21,10 @@ import cn.com.css.common.api.PageQuery;
 import cn.com.css.common.api.PageResult;
 import cn.com.css.common.exception.BizException;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
@@ -34,6 +41,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
@@ -56,13 +64,19 @@ class ReviewServiceTest {
     private cn.com.css.biz.mapper.BizProjectAssignmentMapper assignmentMapper;
     @Mock
     private cn.com.css.biz.service.AllocFlowService allocFlowService;
+    @Mock
+    private BizRuleConclusionElemMapper conclusionElemMapper;
 
     private ReviewService service;
 
     @BeforeEach
     void setUp() {
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, BizTaskRunProject.class);
+        TableInfoHelper.initTableInfo(assistant, BizRuleConclusionElem.class);
+        lenient().when(runProjectMapper.update(any(BizTaskRunProject.class), any())).thenReturn(1);
         service = new ReviewServiceImpl(taskService, runProjectMapper, itemMapper, reportService,
-                assignmentMapper, allocFlowService);
+                assignmentMapper, allocFlowService, conclusionElemMapper);
         LoginUser user = new LoginUser(9L, "auditor", "张复核", 2L, List.of("AUDIT_ADMIN"), List.of());
         SecurityContextHolder.getContext()
                 .setAuthentication(new UsernamePasswordAuthenticationToken(user, null));
@@ -138,6 +152,60 @@ class ReviewServiceTest {
     }
 
     @Test
+    @DisplayName("复核详情仅下发启用展示的结论要素及其内容")
+    void shouldFilterDisabledConclusionElems() {
+        BizTaskRunProject row = rowOf(31L, 2L, "FAIL", BizTaskRunProject.REVIEW_PENDING);
+        when(runProjectMapper.selectById(31L)).thenReturn(row);
+        when(taskService.requireAccessible(2L)).thenReturn(new BizTask());
+        ReviewProjectVO project = new ReviewProjectVO();
+        project.setRunProjectId(31L);
+        when(runProjectMapper.selectReviewProject(31L)).thenReturn(project);
+
+        BizTaskRunProjectItem item = itemOf(1L, 31L, "PASS", 0);
+        item.setBasis("判定依据内容");
+        item.setLocationFile("方案.pdf");
+        item.setLocationField("第 1 页");
+        item.setHint("规则提示内容");
+        item.setSummary("AI 摘要内容");
+        when(itemMapper.selectByRunProject(31L)).thenReturn(List.of(item));
+        when(conclusionElemMapper.selectList(any())).thenReturn(List.of(
+                conclusionElem("BASIS", "判定依据"),
+                conclusionElem("LOC", "问题定位")));
+
+        ReviewDetailVO detail = service.detail(31L);
+
+        assertThat(detail.getConclusionElems())
+                .extracting(cn.com.css.biz.dto.ReviewConclusionElemVO::getCode)
+                .containsExactly("BASIS", "LOC");
+        assertThat(detail.getConclusionElems())
+                .extracting(cn.com.css.biz.dto.ReviewConclusionElemVO::getName)
+                .containsExactly("判定依据", "问题定位");
+        ReviewItemVO itemVO = detail.getItems().get(0);
+        assertThat(itemVO.getBasis()).isEqualTo("判定依据内容");
+        assertThat(itemVO.getLocationFile()).isEqualTo("方案.pdf");
+        assertThat(itemVO.getLocationField()).isEqualTo("第 1 页");
+        assertThat(itemVO.getHint()).isNull();
+        assertThat(itemVO.getSummary()).isNull();
+    }
+
+    @Test
+    @DisplayName("报告预览先校验复核项目访问权，再查询报告详情")
+    void shouldReturnReportPreviewAfterAccessCheck() {
+        BizTaskRunProject row = rowOf(31L, 2L, "FAIL", BizTaskRunProject.REVIEW_PENDING);
+        when(runProjectMapper.selectById(31L)).thenReturn(row);
+        when(taskService.requireAccessible(2L)).thenReturn(new BizTask());
+        ReportDetailVO report = new ReportDetailVO();
+        report.setContentHtml("报告正文");
+        when(reportService.detailByRunProjectId(31L)).thenReturn(report);
+
+        ReportDetailVO result = service.reportDetail(31L);
+
+        assertThat(result.getContentHtml()).isEqualTo("报告正文");
+        verify(taskService).requireAccessible(2L);
+        verify(reportService).detailByRunProjectId(31L);
+    }
+
+    @Test
     @DisplayName("确认首个审核项后项目进入复核中并更新确认进度")
     void shouldMoveToDoingWhenConfirmItem() {
         BizTaskRunProject row = rowOf(31L, 2L, "FAIL", BizTaskRunProject.REVIEW_PENDING);
@@ -162,7 +230,7 @@ class ReviewServiceTest {
         assertThat(itemCaptor.getValue().getConfirmBy()).isEqualTo("张复核");
 
         ArgumentCaptor<BizTaskRunProject> rowCaptor = ArgumentCaptor.forClass(BizTaskRunProject.class);
-        verify(runProjectMapper).updateById(rowCaptor.capture());
+        verify(runProjectMapper).update(rowCaptor.capture(), any());
         assertThat(rowCaptor.getValue().getReviewStatus()).isEqualTo(BizTaskRunProject.REVIEW_DOING);
         assertThat(rowCaptor.getValue().getConfirmedCount()).isEqualTo(1);
         assertThat(rowCaptor.getValue().getReviewerName()).isEqualTo("张复核");
@@ -214,7 +282,7 @@ class ReviewServiceTest {
         assertThatThrownBy(() -> service.submit(31L, request))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("请先确认全部审核项");
-        verify(runProjectMapper, never()).updateById(any(BizTaskRunProject.class));
+        verify(runProjectMapper, never()).update(any(BizTaskRunProject.class), any());
     }
 
     @Test
@@ -249,7 +317,7 @@ class ReviewServiceTest {
         service.submit(31L, request);
 
         ArgumentCaptor<BizTaskRunProject> captor = ArgumentCaptor.forClass(BizTaskRunProject.class);
-        verify(runProjectMapper).updateById(captor.capture());
+        verify(runProjectMapper).update(captor.capture(), any());
         BizTaskRunProject saved = captor.getValue();
         assertThat(saved.getReviewStatus()).isEqualTo(BizTaskRunProject.REVIEW_DONE);
         assertThat(saved.getReviewResult()).isEqualTo("FAIL");
@@ -276,7 +344,7 @@ class ReviewServiceTest {
         service.submit(31L, request);
 
         ArgumentCaptor<BizTaskRunProject> captor = ArgumentCaptor.forClass(BizTaskRunProject.class);
-        verify(runProjectMapper).updateById(captor.capture());
+        verify(runProjectMapper).update(captor.capture(), any());
         assertThat(captor.getValue().getReviewResult()).isEqualTo("INSUFFICIENT");
         verify(reportService).generateFinal(31L);
     }
@@ -295,7 +363,7 @@ class ReviewServiceTest {
         service.submit(31L, request);
 
         ArgumentCaptor<BizTaskRunProject> captor = ArgumentCaptor.forClass(BizTaskRunProject.class);
-        verify(runProjectMapper).updateById(captor.capture());
+        verify(runProjectMapper).update(captor.capture(), any());
         assertThat(captor.getValue().getReviewResult()).isEqualTo("INSUFFICIENT");
     }
 
@@ -324,8 +392,7 @@ class ReviewServiceTest {
 
         assertThat(updated).isEqualTo(1);
         ArgumentCaptor<BizTaskRunProject> captor = ArgumentCaptor.forClass(BizTaskRunProject.class);
-        verify(runProjectMapper, times(1)).updateById(captor.capture());
-        assertThat(captor.getValue().getId()).isEqualTo(31L);
+        verify(runProjectMapper, times(1)).update(captor.capture(), any());
         assertThat(captor.getValue().getReviewStatus()).isEqualTo(BizTaskRunProject.REVIEW_DONE);
         assertThat(captor.getValue().getReviewResult()).isEqualTo("PASS");
         assertThat(captor.getValue().getReviewOpinion()).isEqualTo("本次批量复核意见");
@@ -379,6 +446,25 @@ class ReviewServiceTest {
     }
 
     @Test
+    @DisplayName("并发提交导致条件更新为0行时拒绝重复复核")
+    void shouldRejectConcurrentCompletion() {
+        BizTaskRunProject row = rowOf(31L, 2L, "PASS", BizTaskRunProject.REVIEW_DOING);
+        when(runProjectMapper.selectById(31L)).thenReturn(row);
+        when(taskService.requireAccessible(2L)).thenReturn(new BizTask());
+        when(itemMapper.selectByRunProject(31L)).thenReturn(List.of(itemOf(1L, 31L, "PASS", 1)));
+        when(runProjectMapper.update(any(BizTaskRunProject.class), any())).thenReturn(0);
+
+        ReviewSubmitRequest request = new ReviewSubmitRequest();
+        request.setResult("PASS");
+
+        assertThatThrownBy(() -> service.submit(31L, request))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("已完成复核");
+        verify(reportService, never()).generateFinal(anyLong());
+        verify(allocFlowService, never()).onReviewCompleted(any(), any(), any(), any());
+    }
+
+    @Test
     @DisplayName("整体结论取值非法时拒绝提交")
     void shouldRejectIllegalSubmitResult() {
         when(runProjectMapper.selectById(31L))
@@ -411,7 +497,7 @@ class ReviewServiceTest {
         service.batch(request);
 
         ArgumentCaptor<BizTaskRunProject> captor = ArgumentCaptor.forClass(BizTaskRunProject.class);
-        verify(runProjectMapper).updateById(captor.capture());
+        verify(runProjectMapper).update(captor.capture(), any());
         assertThat(captor.getValue().getReviewResult()).isEqualTo(BizTaskRunProject.RESULT_FAIL);
         assertThat(captor.getValue().getReviewOpinion()).isEqualTo("材料缺失，退回补充");
     }
@@ -423,6 +509,16 @@ class ReviewServiceTest {
         row.setStatus(status);
         row.setReviewStatus(reviewStatus);
         return row;
+    }
+
+    private BizRuleConclusionElem conclusionElem(String code, String name) {
+        BizRuleConclusionElem elem = new BizRuleConclusionElem();
+        elem.setCode(code);
+        elem.setName(name);
+        elem.setElemType("TEXT");
+        elem.setShowFlag(1);
+        elem.setStatus("EFFECTIVE");
+        return elem;
     }
 
     private BizTaskRunProjectItem itemOf(Long id, Long runProjectId, String conclusion, int confirmed) {

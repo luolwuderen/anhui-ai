@@ -29,7 +29,7 @@ import java.util.Set;
 @Component
 public class AiNodeHandler implements WorkflowNodeHandler {
 
-    private static final String SYSTEM_PROMPT = "你是财政评审中心的审核专家，请严格依据给定材料与参考资料作答，"
+    private static final String DEFAULT_SYSTEM_PROMPT = "你是财政评审中心的审核专家，请严格依据给定材料与参考资料作答，"
             + "依据不足时必须明确说明，禁止编造数据与政策条款。";
     private static final int KB_QUERY_CHARS = 200;
     private static final int DEFAULT_TOP_K = 5;
@@ -51,12 +51,12 @@ public class AiNodeHandler implements WorkflowNodeHandler {
 
     @Override
     public String label() {
-        return "AI 推理";
+        return "LLM 模型调用";
     }
 
     @Override
     public String description() {
-        return "按提示词模板调用真实模型产出研判内容，可挂载知识库召回作为参考资料";
+        return "调用大语言模型处理提示词与上下文变量，可挂载知识库召回作为参考资料";
     }
 
     @Override
@@ -117,7 +117,9 @@ public class AiNodeHandler implements WorkflowNodeHandler {
             output.put("referenceCount", references.size());
         }
 
-        AiChatResult chat = gateway.chat(AiChatScene.QA, SYSTEM_PROMPT, user, false,
+        String configuredSystemPrompt = NodeSupport.config(node, "systemPrompt");
+        String systemPrompt = configuredSystemPrompt == null ? DEFAULT_SYSTEM_PROMPT : configuredSystemPrompt;
+        AiChatResult chat = gateway.chat(AiChatScene.QA, systemPrompt, user, false,
                 NodeSupport.longValue(input.get("projectId")));
         String content = chat.content() == null ? "" : chat.content();
         output.put("content", NodeSupport.truncate(content, NodeSupport.MAX_TEXT_CHARS));

@@ -7,6 +7,7 @@ import lombok.Data;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 @Data
 @TableName("biz_rule")
@@ -21,15 +22,25 @@ public class BizRule {
     public static final String STATUS_DISABLED = "DISABLED";
     public static final String STATUS_ARCHIVED = "ARCHIVED";
 
-    public static final String ANA_CONSISTENCY = "CONSISTENCY";
-    public static final String ANA_COMPLIANCE = "COMPLIANCE";
+    public static final String ANA_COMPLETENESS = "COMPLETENESS";
+    public static final String ANA_NECESSITY = "NECESSITY";
+    public static final String ANA_FEASIBILITY = "FEASIBILITY";
+    public static final String ANA_MATURITY = "MATURITY";
+    public static final String ANA_ECONOMY = "ECONOMY";
     public static final String ANA_RATIONALITY = "RATIONALITY";
+    public static final String ANA_COMPLIANCE = "COMPLIANCE";
+
+    /** 分析类型展示与校验顺序，严格对应当前规则模型的七类分析维度。 */
+    public static final List<String> ANALYSIS_TYPES = List.of(
+            ANA_COMPLETENESS, ANA_NECESSITY, ANA_FEASIBILITY, ANA_MATURITY,
+            ANA_ECONOMY, ANA_RATIONALITY, ANA_COMPLIANCE);
 
     @TableId(type = IdType.AUTO)
     private Long id;
     private String code;
     private String name;
     private String analysisType;
+    private Long categoryId;
     private String ruleType;
     private String l1;
     private String l2;

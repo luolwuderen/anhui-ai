@@ -13,7 +13,10 @@ import cn.com.css.common.api.PageQuery;
 import cn.com.css.common.api.PageResult;
 import cn.com.css.common.exception.BizException;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -42,6 +45,9 @@ class SynonymServiceTest {
 
     @BeforeEach
     void setUp() {
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(new MybatisConfiguration(), "");
+        TableInfoHelper.initTableInfo(assistant, BizIndicatorSynonym.class);
+        TableInfoHelper.initTableInfo(assistant, BizIndicator.class);
         service = new SynonymServiceImpl(indicatorMapper, synonymMapper, wordMapper);
     }
 
@@ -58,11 +64,47 @@ class SynonymServiceTest {
         word.setWord("总投资");
         when(wordMapper.selectList(any())).thenReturn(List.of(word));
 
-        PageResult<BizIndicatorSynonym> result = service.page(new PageQuery(), null, null);
+        PageResult<BizIndicatorSynonym> result = service.page(new PageQuery(), null, null, null, null, null);
 
         assertThat(result.getTotal()).isEqualTo(1);
         assertThat(result.getRecords().get(0).getWords()).containsExactly("总投资");
         assertThat(result.getRecords().get(0).getWordCount()).isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("同义词条件无命中时查询条件收敛为空集")
+    @SuppressWarnings("rawtypes")
+    void shouldApplyImpossibleConditionWhenWordMisses() {
+        Page<BizIndicatorSynonym> page = new Page<>(1, 10);
+        page.setRecords(List.of());
+        page.setTotal(0);
+        when(synonymMapper.selectPage(any(), any())).thenReturn(page);
+
+        service.page(new PageQuery(), null, null, null, "不存在的同义词", null);
+
+        org.mockito.ArgumentCaptor<com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper> captor =
+                org.mockito.ArgumentCaptor.forClass(com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper.class);
+        verify(synonymMapper).selectPage(any(), captor.capture());
+        assertThat(captor.getValue().getSqlSegment()).contains("1 = 0");
+    }
+
+    @Test
+    @DisplayName("候选指标过滤掉已经保存过同义词组的指标")
+    void shouldExcludeIndicatorsWithSynonymGroup() {
+        BizIndicator available = new BizIndicator();
+        available.setId(13L);
+        available.setLevel(2);
+        available.setCode("IMPL-006");
+        available.setName("项目收入描述");
+        when(indicatorMapper.selectList(any())).thenReturn(List.of(indicator(), available));
+        when(synonymMapper.selectList(any()))
+                .thenReturn(List.of(group(1L, 11L, "IMPL-A04", "项目总投资")));
+
+        List<cn.com.css.biz.dto.IndicatorOptionVO> options = service.availableIndicators();
+
+        assertThat(options).hasSize(1);
+        assertThat(options.get(0).getId()).isEqualTo(13L);
+        assertThat(options.get(0).getCode()).isEqualTo("IMPL-006");
     }
 
     @Test

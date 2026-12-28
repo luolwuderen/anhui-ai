@@ -169,6 +169,114 @@ class ReviewEvidenceResolverTest {
     }
 
     @Test
+    @DisplayName("预算字段缺失时只给 READY 和分项状态，不输出 BUD_OK=0")
+    void budgetMissingFieldsAreInsufficientNotFailed() {
+        BizProjectBudget row = new BizProjectBudget();
+        row.setBudgetYear("2026");
+        when(budgetMapper.selectList(any())).thenReturn(List.of(row));
+        BizProjectArchive archive = new BizProjectArchive();
+        archive.setInvestAmount(new BigDecimal("6000"));
+        when(archiveMapper.selectById(15L)).thenReturn(archive);
+
+        BudgetEvidenceResolver resolver = new BudgetEvidenceResolver(
+                budgetMapper, archiveMapper, paramMapper);
+
+        Map<String, Object> vars = resolver.resolve(15L);
+
+        assertThat(vars).containsEntry("BUD_READY@BUD", 1)
+                .doesNotContainKey("BUD_OK@BUD")
+                .containsEntry("BUD_ISSUE_STEP_APPLICABLE@BUD", 0);
+    }
+
+    @Test
+    @DisplayName("覆盖倍数等于1.2按文档“大于”口径不达标，但不并入收支预算勾稽 BUD_OK")
+    void coverageThresholdIsStrictAndSeparatedFromBudgetChecks() {
+        BizProjectBudget row = new BizProjectBudget();
+        row.setBudgetYear("2026");
+        row.setOperatingIncome(new BigDecimal("12000"));
+        row.setOperatingCost(new BigDecimal("4000"));
+        row.setBondFinancingAmount(new BigDecimal("5000"));
+        row.setBondRepayAmount(new BigDecimal("5000"));
+        row.setMarketFinancingAmount(new BigDecimal("1000"));
+        row.setMarketRepayAmount(new BigDecimal("1000"));
+        row.setBondInterestAmount(BigDecimal.ZERO);
+        row.setCumulativeBalance(new BigDecimal("2000"));
+        row.setCoverageRatio(new BigDecimal("1.20"));
+        when(budgetMapper.selectList(any())).thenReturn(List.of(row));
+        BizProjectArchive archive = new BizProjectArchive();
+        archive.setInvestAmount(new BigDecimal("6000"));
+        when(archiveMapper.selectById(15L)).thenReturn(archive);
+
+        BudgetEvidenceResolver resolver = new BudgetEvidenceResolver(
+                budgetMapper, archiveMapper, paramMapper);
+
+        Map<String, Object> vars = resolver.resolve(15L);
+
+        assertThat(vars).containsEntry("BUD_OK@BUD", 1)
+                .containsEntry("BUD_COVERAGE_OK@BUD", 0);
+    }
+
+    @Test
+    @DisplayName("同一收入类型的多个专业/细分行全部参与判定，任一行失败则该收入规则不通过")
+    void revenueDimensionsAreAllEvaluated() {
+        BizProjectRevenueDetail tuitionA = validTuition("2026", "会计专业", "5000");
+        BizProjectRevenueDetail tuitionB = validTuition("2026", "艺术专业", "9000");
+        when(revenueDetailMapper.selectList(any())).thenReturn(List.of(tuitionA, tuitionB));
+
+        BizRevenueBenchmark benchmark = new BizRevenueBenchmark();
+        benchmark.setIncomeType("TUITION");
+        benchmark.setStatus("ENABLED");
+        benchmark.setPriceUpperLimit(new BigDecimal("6000"));
+        benchmark.setMonthsMax(new BigDecimal("10"));
+        when(benchmarkMapper.selectList(any())).thenReturn(List.of(benchmark));
+
+        RevenueEvidenceResolver resolver = new RevenueEvidenceResolver(
+                revenueDetailMapper, benchmarkMapper, projectMapper, paramMapper);
+
+        Map<String, Object> vars = resolver.resolve(15L);
+
+        assertThat(vars).containsEntry("REV09_PRESENT@REV", 1)
+                .containsEntry("REV09_OK@REV", 0);
+        assertThat(vars.get("REV_DETAIL_09@REV").toString())
+                .contains("会计专业").contains("艺术专业");
+    }
+
+    @Test
+    @DisplayName("股权分成收入按特别收入批复要求聚合")
+    void equityShareRequiresApproval() {
+        BizProjectRevenueDetail detail = new BizProjectRevenueDetail();
+        detail.setIncomeType("EQUITY_SHARE");
+        detail.setIncomeYear("2026");
+        detail.setSpecialApprovalStatus(1);
+        detail.setApprovalRef("股东会分红决议及主管部门备案");
+        when(revenueDetailMapper.selectList(any())).thenReturn(List.of(detail));
+
+        RevenueEvidenceResolver resolver = new RevenueEvidenceResolver(
+                revenueDetailMapper, benchmarkMapper, projectMapper, paramMapper);
+
+        Map<String, Object> vars = resolver.resolve(15L);
+
+        assertThat(vars).containsEntry("REV_SPECIAL_APPLICABLE@REV", 1)
+                .containsEntry("REV_SPECIAL_OK@REV", 1);
+    }
+
+    private BizProjectRevenueDetail validTuition(String year, String dimension, String unitPrice) {
+        BizProjectRevenueDetail detail = new BizProjectRevenueDetail();
+        detail.setIncomeType("TUITION");
+        detail.setIncomeYear(year);
+        detail.setDimensionCode(dimension);
+        detail.setPriceUnit("元/人·年");
+        detail.setUnitPrice(new BigDecimal(unitPrice));
+        detail.setQuantity(new BigDecimal("1000"));
+        detail.setServiceMonths(10);
+        detail.setAnnualIncome(new BigDecimal("500"));
+        detail.setPricingBasisType("OFFICIAL_PRICE");
+        detail.setAuthoritativeRef(1);
+        detail.setCalcNote("按1000人、10个月学年口径测算，单价为学年总价");
+        return detail;
+    }
+
+    @Test
     @DisplayName("财政补贴缺少盖章状态时依据不足，不输出 OK")
     void subsidyRequiresStampedDetail() {
         BizProjectRevenueDetail detail = new BizProjectRevenueDetail();

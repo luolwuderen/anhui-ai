@@ -12,6 +12,10 @@ export function fetchReviewDetail(runProjectId: number) {
   return request.get(`/reviews/projects/${runProjectId}`) as Promise<any>
 }
 
+export function fetchReviewReport(runProjectId: number) {
+  return request.get(`/reviews/projects/${runProjectId}/report`) as Promise<any>
+}
+
 export function confirmReviewItem(runProjectId: number, itemId: number, data: Record<string, unknown>) {
   return request.post(`/reviews/projects/${runProjectId}/items/${itemId}/confirm`, data) as Promise<any>
 }

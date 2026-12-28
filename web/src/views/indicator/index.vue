@@ -1,7 +1,25 @@
 <template>
   <div class="page">
-    <div class="split">
-      <div class="card">
+    <div
+      ref="splitRef"
+      class="split indicator-split"
+      :class="{ 'is-resizing': treeResizing }"
+      :style="{ gridTemplateColumns: `${treeWidth}px minmax(0, 1fr)` }"
+    >
+      <div class="card indicator-tree-card">
+        <div
+          class="tree-resizer"
+          role="separator"
+          aria-orientation="vertical"
+          aria-label="拖动调整指标分类树宽度"
+          :aria-valuenow="treeWidth"
+          :aria-valuemin="TREE_WIDTH_MIN"
+          :aria-valuemax="TREE_WIDTH_MAX"
+          title="拖动调整分类树宽度"
+          tabindex="0"
+          @mousedown="startTreeResize"
+          @keydown="onTreeResizerKeydown"
+        ><span /></div>
         <h3>指标分类树</h3>
         <div class="toolbar" style="margin-bottom: 8px">
           <select
@@ -23,18 +41,33 @@
           placeholder="模糊查询指标名称..."
           @input="loadTree"
         />
-        <div class="tree" style="max-height: 470px; overflow-y: auto">
+        <div class="tree indicator-tree-list" style="max-height: 470px; overflow-y: auto">
           <template v-for="group in groups" :key="group.id">
-            <div class="tree-node l1" @click="toggle(group.id)">
+            <div class="tree-node l1 indicator-cat-node" @click="toggle(group.id)">
               <span>{{ collapsed[group.id] && !keyword && !categoryFilter ? '▶' : '▾' }} {{ group.name }}</span>
-              <span class="count">{{ group.items.length }}</span>
+              <span class="cat-node-tools">
+                <a
+                  v-if="!filtering"
+                  v-perm="'indicator:delete'"
+                  class="cat-del"
+                  :class="{ 'is-blocked': group.items.length > 0 }"
+                  :aria-label="group.items.length > 0 ? '分类非空，不可删除' : `删除分类 ${group.name}`"
+                  :title="group.items.length > 0 ? '分类下仍有指标，清空或移出后可删除' : '删除空分类'"
+                  @click.stop="askDeleteCategory(group)"
+                >×</a>
+                <span class="count">{{ group.items.length }}</span>
+              </span>
             </div>
             <template v-if="!collapsed[group.id] || keyword || categoryFilter">
               <div
-                v-for="item in group.items"
+                v-for="(item, itemIndex) in group.items"
                 :key="item.id"
-                class="tree-node l2"
-                :class="{ sel: form.id === item.id, 'is-off': item.status === 'DISABLED' }"
+                class="tree-node l2 indicator-leaf-node indicator-tree-child"
+                :class="{
+                  sel: form.id === item.id,
+                  'is-off': item.status === 'DISABLED',
+                  'is-last-child': itemIndex === group.items.length - 1
+                }"
                 @click="selectItem(item)"
               >
                 <span class="ind-code">{{ item.code }}</span>
@@ -104,7 +137,12 @@
         <div class="form-grid">
           <div class="field">
             <label>指标编码 <em>*</em></label>
-            <input v-model="form.code" />
+            <input
+              v-model="form.code"
+              disabled
+              title="指标编码由系统按分类流水自动生成，不可修改"
+              style="background: #f4f6f9; color: #7a8794; cursor: not-allowed"
+            />
           </div>
           <div class="field">
             <label>指标名称 <em>*</em></label>
@@ -150,11 +188,7 @@
         </div>
         <div v-else-if="form.extractMode === 'SQL'">
           <div class="form-grid" style="margin-bottom: 0">
-            <div class="field">
-              <label>指标字段</label>
-              <input v-model="form.fieldName" />
-            </div>
-            <div class="field">
+            <div class="field" style="grid-column: 1 / -1; margin-bottom: 0">
               <label>SQL 取数语句</label>
               <input v-model="form.sqlText" />
             </div>
@@ -240,19 +274,41 @@
         </div>
         <div class="modal-body">
           <div v-if="form.extractMode !== 'SQL'" class="field">
-            <label>样例材料（数据来源：{{ form.docName || '材料库' }}）</label>
-            <select v-model="testState.sample">
-              <option v-for="sample in sampleOptions" :key="sample" :value="sample">{{ sample }}</option>
-            </select>
-          </div>
-          <div v-else class="ind-st-note" style="margin-bottom: 10px">
-            将执行 SQL 取数：{{ form.sqlText || '—' }}（项目编码 3401002026001）
+            <div v-if="!testState.file" style="display: flex; gap: 8px; align-items: center">
+              <select v-model="testState.sample" aria-label="样例材料" style="flex: 1; min-width: 0">
+                <option v-for="sample in sampleOptions" :key="sample" :value="sample">{{ sample }}</option>
+              </select>
+              <button type="button" class="btn ghost small" style="white-space: nowrap" @click="trialFileInput?.click()">
+                上传本地材料
+              </button>
+            </div>
+            <div
+              v-else
+              style="display: flex; align-items: center; gap: 10px; border: 1px solid #d9d4c5; border-radius: 8px; background: #faf8f2; padding: 9px 11px"
+            >
+              <div style="min-width: 0; flex: 1">
+                <div style="font-size: 12.5px; font-weight: 600; color: #1f2937; overflow: hidden; text-overflow: ellipsis; white-space: nowrap">
+                  {{ testState.file.name }}
+                </div>
+                <div style="font-size: 11.5px; color: #8a94a6; margin-top: 2px">{{ formatFileSize(testState.file.size) }}</div>
+              </div>
+              <div style="display: flex; gap: 8px; flex-shrink: 0">
+                <button type="button" class="btn ghost small" @click="trialFileInput?.click()">重新选择</button>
+                <button type="button" class="btn ghost small" @click="clearTrialFile">移除</button>
+              </div>
+            </div>
+            <input
+              ref="trialFileInput"
+              type="file"
+              accept=".pdf,.docx,.xlsx,.xls,.txt,.md,.csv,.json,.log,.xml,.html,.htm"
+              style="display: none"
+              @change="onTrialFileChange"
+            />
           </div>
           <div style="display: flex; gap: 8px; margin-bottom: 12px">
             <button class="btn primary small" :disabled="testState.loading" @click="runTest">
               {{ testState.loading ? '提取中…' : '开始试提取' }}
             </button>
-            <span style="font-size: 11.5px; color: #8a94a6; align-self: center">试提取结果不写入正式指标值</span>
           </div>
           <div v-if="testState.result" style="border: 1px solid #e5e7eb; border-radius: 10px; overflow: hidden">
             <div style="display: flex; align-items: stretch">
@@ -279,7 +335,10 @@
             </div>
             <div style="border-top: 1px solid #f0f0ec; background: #fffcf3; padding: 10px 14px; font-size: 12px; line-height: 1.9">
               <b style="color: #92400e">原文片段　</b>
-              <span style="background: #fde68a; padding: 1px 4px; border-radius: 3px">{{ testState.result.sourceFragment }}</span>
+              <span style="background: #fde68a; padding: 1px 4px; border-radius: 3px">{{ testState.result.sourceFragment || '—' }}</span>
+            </div>
+            <div v-if="testState.result.message" style="border-top: 1px solid #f0f0ec; padding: 9px 14px; font-size: 11.5px; color: #6b7280; line-height: 1.7; background: #fafafa">
+              {{ testState.result.message }}
             </div>
           </div>
         </div>
@@ -296,44 +355,78 @@
           <span class="x" @click="importState.show = false">✕</span>
         </div>
         <div class="modal-body">
-          <div class="imp-line">
-            <span class="imp-ix">1</span>
-            <div class="imp-tx">
-              <b>下载模板</b>
-              <span>模板列：一级分类 / 指标名称 / 片段提取方式 / 提取方式 / 说明</span>
-            </div>
-            <button class="btn ghost small" @click="downloadTemplate">下载模板</button>
+          <div class="imp-head">
+            <span class="imp-label">选择文件</span>
+            <button class="btn ghost small" @click="downloadTemplate">
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+              下载模板
+            </button>
           </div>
-          <div class="imp-line">
-            <span class="imp-ix">2</span>
-            <b style="font-size: 12.5px; color: #1f2937; white-space: nowrap">选择文件</b>
-            <div class="imp-file">
-              <input ref="importInput" type="file" accept=".xlsx,.xls" @change="onImportFile" />
-              <button class="btn primary small" style="white-space: nowrap" :disabled="parsing" @click="parseImport">
-                {{ parsing ? '解析中…' : '解析预览' }}
+
+          <div
+            class="imp-file"
+            :class="{ dragover: dragOver, selected: !!importState.file }"
+            :role="importState.file ? undefined : 'button'"
+            :tabindex="importState.file ? undefined : 0"
+            @click="onZoneClick"
+            @keydown="onZoneKeydown"
+            @dragover.prevent="dragOver = true"
+            @dragleave="onDragLeave"
+            @drop.prevent="onDrop"
+          >
+            <input ref="importInput" type="file" accept=".xlsx,.xls" @change="onImportFile" />
+            <template v-if="!importState.file">
+              <span class="imp-upload-ic">
+                <svg width="21" height="21" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                  <polyline points="17 8 12 3 7 8" />
+                  <line x1="12" y1="3" x2="12" y2="15" />
+                </svg>
+              </span>
+              <span class="imp-upload-text">点击选择文件，或将 Excel 文件拖拽到此处</span>
+              <span class="imp-upload-ext">.xlsx / .xls</span>
+            </template>
+            <template v-else>
+              <span class="imp-file-badge">XLS</span>
+              <span class="imp-file-meta">
+                <b :title="importState.file.name">{{ importState.file.name }}</b>
+                <span>{{ fileSizeText }}</span>
+              </span>
+              <button class="btn ghost small" @click.stop="chooseFile">重新选择</button>
+              <button class="btn primary small" :disabled="parsing" @click.stop="parseImport">
+                {{ parsing ? '解析中…' : importState.preview ? '重新解析' : '解析预览' }}
               </button>
-            </div>
+              <button class="imp-file-remove" title="移除文件" @click.stop="clearFile">✕</button>
+            </template>
           </div>
-          <div v-if="importState.preview">
-            <div class="imp-line on" style="margin-bottom: 8px">
-              <span class="imp-ix">3</span>
-              <div class="imp-tx"><b>解析预览</b></div>
-              <a style="font-size: 12px; white-space: nowrap; cursor: pointer" @click="parseImport">重新解析</a>
+
+          <div v-if="importState.preview" class="imp-result">
+            <div class="imp-stats">
+              <div class="imp-stat">
+                <span class="n">{{ importState.preview.total }}</span>
+                <span class="l">读取行数</span>
+              </div>
+              <div class="imp-stat ok">
+                <span class="n">{{ importState.preview.okCount }}</span>
+                <span class="l">可导入</span>
+              </div>
+              <div class="imp-stat skip" :class="{ active: importState.preview.skipCount > 0 }">
+                <span class="n">{{ importState.preview.skipCount }}</span>
+                <span class="l">跳过</span>
+              </div>
             </div>
-            <div class="imp-sum">
-              <span>读取 <b>{{ importState.preview.total }}</b> 行</span>
-              <span>可导入 <b>{{ importState.preview.okCount }}</b> 项</span>
-              <span>跳过 <b style="color: #b42318">{{ importState.preview.skipCount }}</b> 项</span>
-              <span style="margin-left: auto; color: #8a94a6">编码按分类自动预分配</span>
-            </div>
-            <div style="max-height: 236px; overflow: auto; border: 1px solid #eef2f7; border-radius: 8px">
+            <div class="imp-table-wrap">
               <table class="imp-tb">
                 <thead>
                   <tr>
-                    <th>一级分类</th>
+                    <th style="width: 150px">一级分类</th>
                     <th>指标名称</th>
                     <th style="width: 130px">预分配编码</th>
-                    <th style="width: 110px">导入后</th>
+                    <th style="width: 100px">导入后</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -356,8 +449,8 @@
         </div>
         <div class="modal-foot">
           <button class="btn ghost" @click="importState.show = false">取消</button>
-          <button class="btn primary" :disabled="!importState.preview || importing" @click="confirmImport">
-            {{ importing ? '导入中…' : '确认导入' }}
+          <button class="btn primary" :disabled="!canConfirmImport || importing" @click="confirmImport">
+            {{ importing ? '导入中…' : confirmText }}
           </button>
         </div>
       </div>
@@ -418,14 +511,17 @@
     <div v-if="deleteState.show" class="modal-mask">
       <div class="modal" style="width: 440px">
         <div class="modal-head">
-          删除指标
+          {{ deleteState.mode === 'category' ? '删除指标分类' : '删除指标' }}
           <span class="x" @click="deleteState.show = false">✕</span>
         </div>
         <div class="modal-body">
           <div class="cf-row">
             <div class="cf-ic danger">!</div>
             <div class="cf-tx">
-              <div class="cf-d">确定删除指标「{{ form.name }}」（{{ form.code }}）吗？已被流程引用的指标不可删除。</div>
+              <div v-if="deleteState.mode === 'category'" class="cf-d">
+                确定删除一级分类「{{ deleteState.category?.name }}」吗？仅支持删除没有指标的空分类。
+              </div>
+              <div v-else class="cf-d">确定删除指标「{{ form.name }}」（{{ form.code }}）吗？已被流程引用的指标不可删除。</div>
             </div>
           </div>
         </div>
@@ -439,11 +535,12 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import {
   confirmIndicatorImport,
   createIndicator,
   deleteIndicator,
+  downloadIndicatorTemplate,
   fetchEvaluationReport,
   fetchIndicator,
   fetchIndicatorTree,
@@ -451,12 +548,95 @@ import {
   previewIndicatorImport,
   runEvaluation,
   testIndicator,
+  testIndicatorFile,
   updateIndicator,
   updateIndicatorStatus
 } from '@/api/indicator'
 import { fetchDicts } from '@/api/system'
 import { dictItems, type DictItem, type DictMap } from '@/utils/dict'
 import { toast } from '@/utils/feedback'
+
+const TREE_WIDTH_STORAGE_KEY = 'indicator-definition.tree-width'
+const TREE_WIDTH_DEFAULT = 312
+const TREE_WIDTH_MIN = 260
+const TREE_WIDTH_MAX = 560
+const CONFIG_PANEL_MIN_WIDTH = 420
+const splitRef = ref<HTMLElement | null>(null)
+
+function getMaxTreeWidth() {
+  const containerWidth = splitRef.value?.clientWidth || 0
+  if (!containerWidth) return TREE_WIDTH_MAX
+  return Math.max(
+    TREE_WIDTH_MIN,
+    Math.min(TREE_WIDTH_MAX, containerWidth - 12 - CONFIG_PANEL_MIN_WIDTH)
+  )
+}
+
+function clampTreeWidth(width: number) {
+  const safeWidth = Number.isFinite(width) ? Math.round(width) : TREE_WIDTH_DEFAULT
+  return Math.min(getMaxTreeWidth(), Math.max(TREE_WIDTH_MIN, safeWidth))
+}
+
+function readStoredTreeWidth() {
+  try {
+    const raw = window.localStorage.getItem(TREE_WIDTH_STORAGE_KEY)
+    if (raw !== null) {
+      const stored = Number(raw)
+      if (Number.isFinite(stored)) return clampTreeWidth(stored)
+    }
+  } catch {
+    // 本地存储不可用时使用默认宽度
+  }
+  return TREE_WIDTH_DEFAULT
+}
+
+const treeWidth = ref(readStoredTreeWidth())
+const treeResizing = ref(false)
+let treeDragState: { startX: number; startWidth: number } | null = null
+
+function persistTreeWidth() {
+  try {
+    window.localStorage.setItem(TREE_WIDTH_STORAGE_KEY, String(treeWidth.value))
+  } catch {
+    // 宽度偏好仅在当前会话生效
+  }
+}
+
+function onTreeResizeMove(event: MouseEvent) {
+  if (!treeDragState) return
+  treeWidth.value = clampTreeWidth(treeDragState.startWidth + event.clientX - treeDragState.startX)
+}
+
+function stopTreeResize() {
+  if (!treeResizing.value) return
+  treeResizing.value = false
+  treeDragState = null
+  window.document.body.classList.remove('indicator-tree-resizing')
+  window.removeEventListener('mousemove', onTreeResizeMove)
+  window.removeEventListener('mouseup', stopTreeResize)
+  persistTreeWidth()
+}
+
+function startTreeResize(event: MouseEvent) {
+  event.preventDefault()
+  treeDragState = { startX: event.clientX, startWidth: treeWidth.value }
+  treeResizing.value = true
+  window.document.body.classList.add('indicator-tree-resizing')
+  window.addEventListener('mousemove', onTreeResizeMove)
+  window.addEventListener('mouseup', stopTreeResize)
+}
+
+function onTreeResizerKeydown(event: KeyboardEvent) {
+  let nextWidth: number | null = null
+  if (event.key === 'ArrowLeft') nextWidth = treeWidth.value - 16
+  if (event.key === 'ArrowRight') nextWidth = treeWidth.value + 16
+  if (event.key === 'Home') nextWidth = TREE_WIDTH_MIN
+  if (event.key === 'End') nextWidth = getMaxTreeWidth()
+  if (nextWidth === null) return
+  event.preventDefault()
+  treeWidth.value = clampTreeWidth(nextWidth)
+  persistTreeWidth()
+}
 
 const groups = ref<any[]>([])
 const categoryOptions = ref<any[]>([])
@@ -493,10 +673,29 @@ const importInput = ref<HTMLInputElement | null>(null)
 
 const createState = reactive({ show: false, level: 2, parentId: undefined as number | undefined, name: '' })
 const moveState = reactive({ show: false, targetParentId: undefined as number | undefined, keepCode: false })
-const testState = reactive({ show: false, sample: '', loading: false, result: null as any })
+const trialFileInput = ref<HTMLInputElement | null>(null)
+const testState = reactive({
+  show: false,
+  sample: '',
+  file: null as File | null,
+  loading: false,
+  result: null as any
+})
+const TRIAL_FILE_MAX_SIZE = 10 * 1024 * 1024
 const importState = reactive({ show: false, file: null as File | null, preview: null as any })
+const dragOver = ref(false)
+const fileSizeText = computed(() => (importState.file ? formatFileSize(importState.file.size) : ''))
+const canConfirmImport = computed(() => Number(importState.preview?.okCount || 0) > 0)
+const confirmText = computed(() => {
+  const count = Number(importState.preview?.okCount || 0)
+  return count > 0 ? `确认导入（${count}）` : '确认导入'
+})
 const evalState = reactive({ show: false, loading: false, report: null as any })
-const deleteState = reactive({ show: false })
+const deleteState = reactive<{ show: boolean; mode: 'indicator' | 'category'; category: any | null }>({
+  show: false,
+  mode: 'indicator',
+  category: null
+})
 
 const sampleOptions = [
   'CZB-2026-0305《XX水库工程项目》实施方案.docx（任务材料库）',
@@ -512,6 +711,12 @@ const currentGroupName = computed(() => {
   return group?.name || '—'
 })
 const moveTargets = computed(() => categoryOptions.value.filter((group) => group.category !== form.category))
+
+onBeforeUnmount(() => {
+  window.removeEventListener('mousemove', onTreeResizeMove)
+  window.removeEventListener('mouseup', stopTreeResize)
+  window.document.body.classList.remove('indicator-tree-resizing')
+})
 
 onMounted(async () => {
   await Promise.all([loadDicts(), loadTree()])
@@ -711,32 +916,91 @@ function openTest() {
     return
   }
   testState.sample = sampleOptions[0]
+  testState.file = null
   testState.result = null
+  if (trialFileInput.value) trialFileInput.value.value = ''
   testState.show = true
   if (form.extractMode === 'SQL') {
     runTest()
   }
 }
 
+function onTrialFileChange(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  if (!file) return
+  if (file.size > TRIAL_FILE_MAX_SIZE) {
+    toast('文件超过 10MB 上限', 'warn')
+    input.value = ''
+    return
+  }
+  testState.file = file
+  testState.result = null
+}
+
+function clearTrialFile() {
+  testState.file = null
+  testState.result = null
+  if (trialFileInput.value) trialFileInput.value.value = ''
+}
+
+function formatFileSize(bytes: number) {
+  if (bytes >= 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
+
 async function runTest() {
+  if (form.extractMode !== 'SQL' && !testState.file && !testState.sample) {
+    toast('请选择样例材料或上传本地材料', 'warn')
+    return
+  }
   testState.loading = true
+  testState.result = null
   try {
-    testState.result = await testIndicator(form.id, {
-      sample: form.extractMode === 'SQL' ? undefined : testState.sample,
-      projectCode: '3401002026001'
-    })
+    testState.result = testState.file
+      ? await testIndicatorFile(form.id, testState.file)
+      : await testIndicator(form.id, {
+          sample: form.extractMode === 'SQL' ? undefined : testState.sample,
+          projectCode: '3401002026001'
+        })
   } finally {
     testState.loading = false
   }
 }
 
 function askDelete() {
+  deleteState.mode = 'indicator'
+  deleteState.category = null
+  deleteState.show = true
+}
+
+function askDeleteCategory(group: any) {
+  if ((group.items?.length || 0) > 0) {
+    toast('该分类下仍有指标，请先移出或删除指标后再删除分类', 'warn')
+    return
+  }
+  deleteState.mode = 'category'
+  deleteState.category = group
   deleteState.show = true
 }
 
 async function confirmDelete() {
   deleting.value = true
   try {
+    if (deleteState.mode === 'category' && deleteState.category) {
+      const category = deleteState.category
+      await deleteIndicator(category.id)
+      deleteState.show = false
+      toast(`分类「${category.name}」已删除`)
+      if (form.category === category.category) {
+        form.id = null
+        snapshot = ''
+      }
+      deleteState.category = null
+      await loadTree()
+      return
+    }
+
     await deleteIndicator(form.id)
     deleteState.show = false
     toast(`指标「${form.name}」已删除`)
@@ -751,16 +1015,71 @@ async function confirmDelete() {
 function openImport() {
   importState.file = null
   importState.preview = null
+  dragOver.value = false
+  if (importInput.value) importInput.value.value = ''
   importState.show = true
 }
 
-function downloadTemplate() {
-  toast('已下载：指标导入模板.xlsx')
+async function downloadTemplate() {
+  const blob = await downloadIndicatorTemplate()
+  const url = URL.createObjectURL(blob)
+  const link = document.createElement('a')
+  link.href = url
+  link.download = '指标导入模板.xlsx'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
+  URL.revokeObjectURL(url)
+}
+
+function onZoneClick(event: MouseEvent) {
+  if (importState.file) return
+  chooseFile(event)
+}
+
+function chooseFile(event?: MouseEvent) {
+  if (event && event.target === importInput.value) return
+  if (!importInput.value) return
+  importInput.value.value = ''
+  importInput.value.click()
+}
+
+function onZoneKeydown(event: KeyboardEvent) {
+  if (importState.file || event.target !== event.currentTarget) return
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault()
+    chooseFile()
+  }
 }
 
 function onImportFile(event: Event) {
-  importState.file = (event.target as HTMLInputElement).files?.[0] || null
+  setImportFile((event.target as HTMLInputElement).files?.[0] || null)
+}
+
+function onDrop(event: DragEvent) {
+  dragOver.value = false
+  setImportFile(event.dataTransfer?.files?.[0] || null)
+}
+
+function onDragLeave(event: DragEvent) {
+  const current = event.currentTarget as HTMLElement
+  const next = event.relatedTarget as Node | null
+  if (!next || !current.contains(next)) dragOver.value = false
+}
+
+function setImportFile(file: File | null) {
+  if (file && !/\.(xlsx|xls)$/i.test(file.name)) {
+    toast('仅支持 .xlsx / .xls 格式文件', 'warn')
+    return
+  }
+  importState.file = file
   importState.preview = null
+}
+
+function clearFile() {
+  importState.file = null
+  importState.preview = null
+  if (importInput.value) importInput.value.value = ''
 }
 
 async function parseImport() {
@@ -777,8 +1096,8 @@ async function parseImport() {
 }
 
 async function confirmImport() {
-  if (!importState.preview) {
-    toast('请先点击「解析预览」', 'warn')
+  if (!canConfirmImport.value) {
+    toast('暂无可导入的指标', 'warn')
     return
   }
   importing.value = true
@@ -811,3 +1130,161 @@ async function runEval() {
   }
 }
 </script>
+
+<style scoped>
+.indicator-tree-card {
+  position: relative;
+  min-width: 0;
+}
+
+.tree-resizer {
+  position: absolute;
+  top: 0;
+  right: -7px;
+  z-index: 8;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 100%;
+  cursor: col-resize;
+}
+
+.tree-resizer span {
+  width: 3px;
+  height: 52px;
+  border-radius: 3px;
+  background: transparent;
+  transition: background-color 0.15s ease;
+  pointer-events: none;
+}
+
+.tree-resizer:hover span,
+.tree-resizer:focus-visible span,
+.indicator-split.is-resizing .tree-resizer span {
+  background: #8abce8;
+}
+
+.tree-resizer:focus-visible {
+  outline: none;
+}
+
+.indicator-split.is-resizing {
+  user-select: none;
+}
+
+.indicator-tree-list .indicator-cat-node {
+  font-size: 14px;
+}
+
+.indicator-tree-list .indicator-cat-node .count {
+  font-size: 13px;
+}
+
+.indicator-tree-child {
+  position: relative;
+}
+
+.indicator-leaf-node {
+  padding-top: 9px;
+  padding-bottom: 9px;
+  padding-left: 30px;
+  background-image: linear-gradient(#dbe4ee, #dbe4ee);
+  background-repeat: no-repeat;
+  background-size: 1px 100%;
+  background-position: 15px 0;
+}
+
+.indicator-leaf-node.is-last-child {
+  background-size: 1px 50%;
+}
+
+.indicator-leaf-node::after {
+  content: '';
+  position: absolute;
+  left: 15px;
+  top: 50%;
+  width: 13px;
+  border-top: 1px solid #dbe4ee;
+  pointer-events: none;
+}
+
+.indicator-tree-list .ind-code {
+  min-width: 68px;
+  margin-right: 10px;
+  font-size: 12px;
+  color: #5f9fcb;
+  opacity: 1;
+}
+
+.indicator-tree-list .tree-node.sel .ind-nm {
+  color: #1677b8;
+  font-weight: 500;
+}
+
+.cat-node-tools {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.cat-del {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1;
+  color: #d92d20;
+  text-decoration: none;
+  cursor: pointer;
+  user-select: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.15s ease, background-color 0.15s ease, color 0.15s ease;
+}
+
+.tree-node.l1:hover .cat-del,
+.tree-node.l1:focus-within .cat-del,
+.cat-del:focus-visible {
+  opacity: 1;
+  visibility: visible;
+}
+
+.cat-del:hover {
+  color: #b42318;
+  background: rgba(217, 45, 32, 0.1);
+}
+
+.cat-del.is-blocked {
+  color: #d92d20;
+}
+
+.cat-del.is-blocked:hover {
+  color: #b42318;
+}
+
+@media (hover: none) {
+  .cat-del {
+    opacity: 1;
+    visibility: visible;
+  }
+}
+
+@media (max-width: 900px) {
+  .tree-resizer {
+    display: none;
+  }
+}
+</style>
+
+<style>
+body.indicator-tree-resizing,
+body.indicator-tree-resizing * {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+</style>

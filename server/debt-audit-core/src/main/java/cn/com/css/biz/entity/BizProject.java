@@ -23,7 +23,10 @@ public class BizProject {
     private String projectType;
     private String fundField;
     private BigDecimal applyAmount;
-    private Integer maturity;
+    /** 材料完整度百分比；未登记必传材料时为空。 */
+    private Integer materialCompleteness;
+    /** 债券期限文本，例如“20 年（含建设期 2 年）”。 */
+    private String bondTerm;
     private Integer status;
     private LocalDateTime createTime;
     private LocalDateTime updateTime;

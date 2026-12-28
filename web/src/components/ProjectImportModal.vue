@@ -40,7 +40,10 @@
                 点击选择文件，或将 Excel 文件拖拽到此处
               </div>
               <div style="margin-top: 5px; font-size: 12px; color: #9ca3af">
-                支持 .xlsx / .xls / .csv，单文件 ≤ 10MB
+                支持 .xlsx / .xls / .csv，单文件 ≤ 10MB；可选列「债券期限」
+              </div>
+              <div style="margin-top: 3px; font-size: 12px; color: #9ca3af">
+                材料完整度由系统按必传材料上传情况计算，无需在清单中填写
               </div>
               <input
                 ref="fileInput"

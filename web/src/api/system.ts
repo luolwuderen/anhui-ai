@@ -123,6 +123,17 @@ export function fetchDeptSeal(id: number) {
   return request.get(`/system/depts/${id}/seal`, { responseType: 'blob' }) as Promise<Blob>
 }
 
+export function fetchDeptSealLogs(id: number) {
+  return request.get(`/system/depts/${id}/seal/logs`) as Promise<Array<{
+    id: number
+    deptId: number
+    action: string
+    operatorId?: number
+    operatorName?: string
+    createTime: string
+  }>>
+}
+
 export function deleteDeptSeal(id: number) {
   return request.delete(`/system/depts/${id}/seal`) as Promise<any>
 }

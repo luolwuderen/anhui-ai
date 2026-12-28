@@ -3,21 +3,97 @@
 <mapper namespace="cn.com.css.biz.mapper.BizTaskRunProjectMapper">
     <select id="selectByRunId">select id, run_id as runId, task_id as taskId, project_id as projectId, status, progress, workflow_run_id as workflowRunId, error_message as errorMessage, review_status as reviewStatus, risk_level as riskLevel, item_total as itemTotal, confirmed_count as confirmedCount, review_result as reviewResult, review_opinion as reviewOpinion, reviewer_id as reviewerId, reviewer_name as reviewerName, review_time as reviewTime, start_time as startTime, end_time as endTime from biz_task_run_project where run_id = #{runId} order by project_id asc</select>
 
-    <select id="selectRecordProjects">select rp.project_id as projectId, p.project_code as projectCode, p.project_name as projectName, p.project_type as projectType, p.maturity, rp.status, rp.review_status as reviewStatus from biz_task_run_project rp join biz_project p on p.id = rp.project_id where rp.run_id = #{runId} order by p.id asc</select>
+    <select id="selectBaselineProjectIds">
+        select distinct rp.project_id
+        from biz_task_run_project rp
+        join biz_task_run r on r.id = rp.run_id
+        where rp.task_id = #{taskId}
+          and r.round_no &gt;= coalesce((
+              select max(r2.round_no)
+              from biz_task_run r2
+              where r2.task_id = #{taskId}
+                and r2.exec_scope = 'FULL'
+          ), 0)
+    </select>
+
+    <select id="selectRecordProjects">select rp.project_id as projectId, p.project_code as projectCode, p.project_name as projectName, p.project_type as projectType, p.material_completeness as materialCompleteness, rp.status, rp.review_status as reviewStatus from biz_task_run_project rp join biz_project p on p.id = rp.project_id where rp.run_id = #{runId} order by p.id asc</select>
 
     <update id="resetRunning">update biz_task_run_project set status = 'PENDING' where run_id = #{runId} and status = 'RUNNING'</update>
 
-    <select id="selectReviewTasks">select t.id as taskId, t.name as taskName, r.id as runId, r.round_no as roundNo, count(rp.id) as totalCount, coalesce(sum(case when rp.review_status = 'PENDING' then 1 else 0 end), 0) as pendingCount, coalesce(sum(case when rp.review_status = 'DOING' then 1 else 0 end), 0) as doingCount, coalesce(sum(case when rp.review_status = 'DONE' then 1 else 0 end), 0) as doneCount from biz_task t join biz_task_run r on r.task_id = t.id  and r.round_no = (select max(r2.round_no) from biz_task_run r2 where r2.task_id = t.id) join biz_task_run_project rp on rp.run_id = r.id where r.status in ('COMPLETED', 'INTERRUPTED')  and rp.status in ('PASS', 'FAIL', 'INSUFFICIENT')
+    <!--
+      复核任务下拉按“当前仍绑定项目的最新结论行”聚合，而不是只取最新一轮：
+      事件触发的增量轮次只包含新案例项目，旧项目的待复核记录仍需保留在同一任务下。
+    -->
+    <select id="selectReviewTasks">
+        select t.id as taskId,
+               t.name as taskName,
+               latest_run.id as runId,
+               latest_run.round_no as roundNo,
+               count(rp.id) as totalCount,
+               coalesce(sum(case when rp.review_status = 'PENDING' then 1 else 0 end), 0) as pendingCount,
+               coalesce(sum(case when rp.review_status = 'DOING' then 1 else 0 end), 0) as doingCount,
+               coalesce(sum(case when rp.review_status = 'DONE' then 1 else 0 end), 0) as doneCount
+        from biz_task t
+        join biz_task_project tp on tp.task_id = t.id
+        join biz_task_run_project rp on rp.id = (
+            select rp2.id
+            from biz_task_run_project rp2
+            where rp2.task_id = t.id
+              and rp2.project_id = tp.project_id
+              and rp2.status in ('PASS', 'FAIL', 'INSUFFICIENT')
+            order by rp2.id desc
+            limit 1
+        )
+        left join biz_task_run latest_run on latest_run.id = (
+            select r3.id from biz_task_run r3
+            where r3.task_id = t.id
+            order by r3.round_no desc
+            limit 1
+        )
+        where not exists (
+            select 1 from biz_task_run running
+            where running.task_id = t.id and running.status = 'RUNNING'
+        )
         <if test="assigneeId != null">
             and exists (
                 select 1 from biz_project_assignment pa
-                where pa.task_id = t.id and pa.project_id = rp.project_id
+                where pa.task_id = t.id
+                  and pa.project_id = rp.project_id
                   and pa.assignee_id = #{assigneeId}
             )
         </if>
-        group by t.id, t.name, r.id, r.round_no order by t.id asc</select>
+        group by t.id, t.name, latest_run.id, latest_run.round_no
+        order by t.id asc
+    </select>
 
-    <select id="selectReviewPage" resultType="cn.com.css.biz.dto.ReviewProjectVO">select rp.id as runProjectId, rp.run_id as runId, r.round_no as roundNo, rp.task_id as taskId, t.name as taskName, COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.config_json, '$.auditTier')), 'CITY') as auditTier, rp.project_id as projectId, p.project_code as projectCode, p.project_name as projectName, p.unit, p.apply_amount as applyAmount, p.maturity, rp.status, rp.risk_level as riskLevel, rp.review_status as reviewStatus, rp.item_total as itemTotal, rp.confirmed_count as confirmedCount, rp.review_result as reviewResult, rp.review_opinion as reviewOpinion, rp.reviewer_name as reviewerName, rp.review_time as reviewTime, rp.end_time as endTime from biz_task_run_project rp join biz_task t on t.id = rp.task_id join biz_task_run r on r.id = rp.run_id join biz_project p on p.id = rp.project_id where rp.run_id = #{runId}
+    <select id="selectReviewPage" resultType="cn.com.css.biz.dto.ReviewProjectVO">
+        select rp.id as runProjectId, rp.run_id as runId, r.round_no as roundNo, rp.task_id as taskId,
+               t.name as taskName,
+               COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.config_json, '$.auditTier')), 'CITY') as auditTier,
+               rp.project_id as projectId, p.project_code as projectCode, p.project_name as projectName,
+               p.unit, p.apply_amount as applyAmount, p.material_completeness as materialCompleteness,
+               rp.status, rp.risk_level as riskLevel, rp.review_status as reviewStatus,
+               rp.item_total as itemTotal, rp.confirmed_count as confirmedCount,
+               rp.review_result as reviewResult, rp.review_opinion as reviewOpinion,
+               rp.reviewer_name as reviewerName, rp.review_time as reviewTime, rp.end_time as endTime
+        from biz_task_run_project rp
+        join biz_task t on t.id = rp.task_id
+        join biz_task_run r on r.id = rp.run_id
+        join biz_task_run filter_run on filter_run.id = #{runId} and filter_run.task_id = rp.task_id
+        join biz_project p on p.id = rp.project_id
+        where exists (
+            select 1 from biz_task_project tp
+            where tp.task_id = rp.task_id and tp.project_id = rp.project_id
+        )
+          and rp.id = (
+              select rp2.id
+              from biz_task_run_project rp2
+              where rp2.task_id = rp.task_id
+                and rp2.project_id = rp.project_id
+                and rp2.status in ('PASS', 'FAIL', 'INSUFFICIENT')
+              order by rp2.id desc
+              limit 1
+          )
         <if test="stage != null and stage != ''">and rp.review_status = #{stage}</if>
         <if test="result != null and result != ''">and rp.status = #{result}</if>
         <if test="assigneeId != null">
@@ -28,7 +104,8 @@
             )
         </if>
         <if test="keyword != null and keyword != ''">and (p.project_name like concat('%', #{keyword}, '%') or p.project_code like concat('%', #{keyword}, '%') or t.name like concat('%', #{keyword}, '%'))</if>
-        order by p.id asc</select>
+        order by p.id asc
+    </select>
 
-    <select id="selectReviewProject">select rp.id as runProjectId, rp.run_id as runId, r.round_no as roundNo, rp.task_id as taskId, t.name as taskName, COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.config_json, '$.auditTier')), 'CITY') as auditTier, rp.project_id as projectId, p.project_code as projectCode, p.project_name as projectName, p.unit, p.apply_amount as applyAmount, p.maturity, rp.status, rp.risk_level as riskLevel, rp.review_status as reviewStatus, rp.item_total as itemTotal, rp.confirmed_count as confirmedCount, rp.review_result as reviewResult, rp.review_opinion as reviewOpinion, rp.reviewer_name as reviewerName, rp.review_time as reviewTime, rp.end_time as endTime from biz_task_run_project rp join biz_task t on t.id = rp.task_id join biz_task_run r on r.id = rp.run_id join biz_project p on p.id = rp.project_id where rp.id = #{runProjectId}</select>
+    <select id="selectReviewProject">select rp.id as runProjectId, rp.run_id as runId, r.round_no as roundNo, rp.task_id as taskId, t.name as taskName, COALESCE(JSON_UNQUOTE(JSON_EXTRACT(t.config_json, '$.auditTier')), 'CITY') as auditTier, rp.project_id as projectId, p.project_code as projectCode, p.project_name as projectName, p.unit, p.apply_amount as applyAmount, p.material_completeness as materialCompleteness, rp.status, rp.risk_level as riskLevel, rp.review_status as reviewStatus, rp.item_total as itemTotal, rp.confirmed_count as confirmedCount, rp.review_result as reviewResult, rp.review_opinion as reviewOpinion, rp.reviewer_name as reviewerName, rp.review_time as reviewTime, rp.end_time as endTime from biz_task_run_project rp join biz_task t on t.id = rp.task_id join biz_task_run r on r.id = rp.run_id join biz_project p on p.id = rp.project_id where rp.id = #{runProjectId}</select>
 </mapper>

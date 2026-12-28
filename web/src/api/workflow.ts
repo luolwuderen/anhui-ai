@@ -33,6 +33,10 @@ export interface WorkflowItem {
   status: string
   version: string
   pipelineMode?: string
+  engineType?: 'LOCAL' | 'DIFY' | string
+  difyAppId?: string | null
+  difyEmbedUrl?: string | null
+  difyReady?: boolean | null
   versionNo?: number
   publishedBy?: string | null
   publishedAt?: string | null
@@ -198,8 +202,25 @@ export function fetchWorkflows() {
   return request.get('/workflows') as Promise<WorkflowItem[]>
 }
 
+export interface WorkflowDifyBinding {
+  workflowId: number
+  engineType: 'LOCAL' | 'DIFY' | string
+  appId?: string | null
+  embedUrl?: string | null
+  ready?: boolean
+  boundTime?: string | null
+}
+
 export function fetchWorkflow(id: number) {
   return request.get(`/workflows/${id}`) as Promise<WorkflowItem>
+}
+
+export function fetchWorkflowDifyBinding(id: number) {
+  return request.get(`/workflows/${id}/dify-binding`) as Promise<WorkflowDifyBinding>
+}
+
+export function bindWorkflowDifyApp(id: number, data: { appId?: string; apiKey?: string } = {}) {
+  return request.post(`/workflows/${id}/dify/bind`, data) as Promise<WorkflowDifyBinding>
 }
 
 export function validateWorkflow(data: WorkflowSaveRequest) {

@@ -77,6 +77,11 @@ public interface IndicatorExtractService {
     Result extractOne(BizIndicator indicator, String contextText, Long projectId);
 
     /**
+     * 试提取专用：上下文来自用户当次上传的本地材料全文解析结果，允许比正式知识库片段更长。
+     */
+    Result extractTrialOne(BizIndicator indicator, String contextText, Long projectId);
+
+    /**
      * 多指标合并提取（T05-08）：同一份材料上下文一次模型调用返回全部指标结果，降低 token 与并发消耗。
      * 模型异常时逐指标降级本地兜底，保证调用方（执行链路）不中断。
      */

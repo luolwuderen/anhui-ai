@@ -17,21 +17,6 @@
         <b>{{ currentTitle }}</b>
       </nav>
       <div class="top-right">
-        <el-select
-          v-if="canSwitchTenant"
-          v-model="currentTenantId"
-          size="small"
-          class="tenant-select"
-          @change="handleTenantChange"
-        >
-          <el-option
-            v-for="tenant in tenantOptions"
-            :key="tenant.id"
-            :label="tenant.tenantName"
-            :value="tenant.id"
-          />
-        </el-select>
-        <span v-for="role in displayRoles" :key="role" class="role-tag">{{ role }}</span>
         <el-dropdown trigger="click" @command="handleUserCommand">
           <span class="user-entry">
             <span class="avatar">{{ avatarText }}</span>
@@ -103,17 +88,12 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
 import { useUserStore } from '@/stores/user'
-import { fetchTenantOptions } from '@/api/tenant'
 import ChangePasswordDialog from '@/views/login/ChangePasswordDialog.vue'
 
 const store = useUserStore()
 const route = useRoute()
 const router = useRouter()
-const displayRoles = computed(() =>
-  store.roleNames.length ? store.roleNames : store.roles
-)
 const pwdDialog = ref<any>()
 
 const sideOpen = ref(window.innerWidth >= 900)
@@ -163,30 +143,6 @@ watch(
   { immediate: true }
 )
 
-const tenantOptions = ref<any[]>([])
-const canSwitchTenant = computed(() => store.perms.includes('system:tenant:switch'))
-const currentTenantId = ref(
-  Number(localStorage.getItem('currentTenantId') || store.tenantId || 1)
-)
-
-async function loadTenantOptions() {
-  if (!canSwitchTenant.value) {
-    return
-  }
-  try {
-    tenantOptions.value = (await fetchTenantOptions()) || []
-  } catch {
-    tenantOptions.value = []
-  }
-}
-
-/** 切换租户后整页刷新，确保菜单、列表与统计都按新租户重新取数 */
-function handleTenantChange(value: number) {
-  localStorage.setItem('currentTenantId', String(value))
-  ElMessage.success('已切换租户，正在刷新数据')
-  window.location.reload()
-}
-
 function openPassword() {
   pwdDialog.value?.open()
 }
@@ -218,7 +174,6 @@ function syncViewport() {
 onMounted(() => {
   window.addEventListener('password-change-required', onForcePasswordChange)
   window.addEventListener('resize', syncViewport)
-  loadTenantOptions()
 })
 
 onUnmounted(() => {
@@ -332,31 +287,6 @@ function handleLogout() {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-.tenant-select {
-  width: 140px;
-}
-.tenant-select :deep(.el-select__wrapper) {
-  background: rgba(255, 255, 255, 0.16);
-  box-shadow: none;
-  border-radius: 8px;
-  min-height: 28px;
-  padding: 0 8px;
-}
-.tenant-select :deep(.el-select__selected-item) {
-  color: #fff;
-}
-.tenant-select :deep(.el-select__caret) {
-  color: rgba(255, 255, 255, 0.85);
-}
-.role-tag {
-  background: rgba(255, 255, 255, 0.18);
-  color: #fff;
-  font-size: 11px;
-  line-height: 18px;
-  padding: 1px 8px;
-  border-radius: 999px;
-  white-space: nowrap;
 }
 .user-entry {
   display: flex;
@@ -531,7 +461,6 @@ function handleLogout() {
     padding: 16px;
   }
   .crumb,
-  .role-tag,
   .user-name {
     display: none;
   }

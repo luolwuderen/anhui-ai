@@ -1,5 +1,7 @@
 package cn.com.css.biz.controller;
 
+import cn.com.css.biz.dto.ReportDetailVO;
+import cn.com.css.biz.dto.ReportVO;
 import cn.com.css.biz.dto.ReviewBatchRequest;
 import cn.com.css.biz.dto.ReviewDetailVO;
 import cn.com.css.biz.dto.ReviewFlowResultVO;
@@ -93,6 +95,22 @@ class ReviewControllerTest {
     }
 
     @Test
+    @DisplayName("复核页报告预览返回复核域报告详情")
+    void shouldReturnReportPreview() {
+        ReportDetailVO report = new ReportDetailVO();
+        ReportVO summary = new ReportVO();
+        summary.setId(21L);
+        report.setReport(summary);
+        report.setContentHtml("<section>审核报告正文</section>");
+        when(reviewService.reportDetail(31L)).thenReturn(report);
+
+        Result<ReportDetailVO> result = controller.report(31L);
+
+        assertThat(result.getData().getContentHtml()).contains("审核报告正文");
+        verify(reviewService).reportDetail(31L);
+    }
+
+    @Test
     @DisplayName("确认审核项返回最新复核详情")
     void shouldConfirmItem() {
         ReviewItemConfirmRequest request = new ReviewItemConfirmRequest();
@@ -136,6 +154,7 @@ class ReviewControllerTest {
         assertAuthority("page", "hasAuthority('review:workbench')",
                 PageQuery.class, Long.class, String.class, String.class, String.class);
         assertAuthority("detail", "hasAuthority('review:workbench')", Long.class);
+        assertAuthority("report", "hasAuthority('review:workbench')", Long.class);
         assertAuthority("confirmItem", "hasAuthority('review:handle')",
                 Long.class, Long.class, ReviewItemConfirmRequest.class);
         assertAuthority("submit", "hasAuthority('review:handle')", Long.class, ReviewSubmitRequest.class);

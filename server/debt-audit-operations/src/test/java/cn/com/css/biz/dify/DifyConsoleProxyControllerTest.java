@@ -25,6 +25,7 @@ class DifyConsoleProxyControllerTest {
     private HttpServer server;
     private final AtomicReference<String> receivedUri = new AtomicReference<>();
     private final AtomicReference<String> receivedCookie = new AtomicReference<>();
+    private final AtomicReference<String> receivedCsrf = new AtomicReference<>();
 
     @BeforeEach
     void setUp() throws IOException {
@@ -32,6 +33,7 @@ class DifyConsoleProxyControllerTest {
         server.createContext("/", exchange -> {
             receivedUri.set(exchange.getRequestURI().toString());
             receivedCookie.set(exchange.getRequestHeaders().getFirst("Cookie"));
+            receivedCsrf.set(exchange.getRequestHeaders().getFirst("X-CSRF-Token"));
             byte[] body = "dify-page".getBytes(StandardCharsets.UTF_8);
             exchange.getResponseHeaders().add("Content-Type", "text/html; charset=utf-8");
             exchange.getResponseHeaders().add("X-Frame-Options", "SAMEORIGIN");
@@ -144,6 +146,24 @@ class DifyConsoleProxyControllerTest {
     }
 
     @Test
+    @DisplayName("托管会话下覆盖浏览器遗留 CSRF 头，避免与注入 Cookie 不匹配")
+    void shouldOverrideStaleBrowserCsrfHeader() throws Exception {
+        DifyConsoleProxyController controller = controllerWithSession();
+        MockHttpServletRequest request = new MockHttpServletRequest(
+                "POST", "/dify/console/api/workspaces/current/model-providers/deepseek/models/credentials");
+        request.addHeader("Cookie", "csrf_token=stale-cookie; access_token=stale");
+        request.addHeader("X-CSRF-Token", "stale-header");
+        request.setContent("{}".getBytes(StandardCharsets.UTF_8));
+        MockHttpServletResponse response = new MockHttpServletResponse();
+
+        controller.proxy(request, response);
+
+        assertThat(response.getStatus()).isEqualTo(200);
+        assertThat(receivedCsrf.get()).isEqualTo("c1");
+        assertThat(receivedCookie.get()).contains("csrf_token=c1").doesNotContain("stale");
+    }
+
+    @Test
     @DisplayName("会话 Cookie 合并：剔除同名旧值，保留业务自身 Cookie")
     void shouldMergeCookieHeader() {
         assertThat(DifyConsoleProxyController.mergeCookie(
@@ -168,6 +188,7 @@ class DifyConsoleProxyControllerTest {
                 "app-1", "k", "debt-audit", 120, true, target, false, ""));
         DifyConsoleSession session = Mockito.mock(DifyConsoleSession.class);
         when(session.cookieHeader(Mockito.any())).thenReturn("access_token=fresh; refresh_token=r1; csrf_token=c1");
+        when(session.csrfToken(Mockito.any())).thenReturn("c1");
         when(session.setCookieHeaders(Mockito.any())).thenReturn(java.util.List.of(
                 "access_token=fresh; Path=/; HttpOnly; SameSite=Lax",
                 "refresh_token=r1; Path=/; HttpOnly; SameSite=Lax",

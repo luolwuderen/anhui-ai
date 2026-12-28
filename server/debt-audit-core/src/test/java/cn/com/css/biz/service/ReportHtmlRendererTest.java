@@ -75,6 +75,8 @@ class ReportHtmlRendererTest {
 
         assertThat(html).contains("一、项目基本情况").contains("三、审核明细");
         assertThat(html).contains("城东产业园区基础设施建设项目");
+        assertThat(html).contains("20 年（含建设期 2 年）");
+        assertThat(html).doesNotContain("100 年");
     }
 
     @Test
@@ -138,7 +140,8 @@ class ReportHtmlRendererTest {
         project.setRegion("城东区");
         project.setProjectType("产业园区");
         project.setApplyAmount(new BigDecimal("28500"));
-        project.setMaturity(10);
+        project.setMaterialCompleteness(100);
+        project.setBondTerm("20 年（含建设期 2 年）");
         return project;
     }
 

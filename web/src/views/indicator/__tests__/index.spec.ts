@@ -9,9 +9,11 @@ const mocks = vi.hoisted(() => ({
   updateIndicatorStatus: vi.fn(),
   moveIndicator: vi.fn(),
   deleteIndicator: vi.fn(),
+  downloadIndicatorTemplate: vi.fn(),
   previewIndicatorImport: vi.fn(),
   confirmIndicatorImport: vi.fn(),
   testIndicator: vi.fn(),
+  testIndicatorFile: vi.fn(),
   fetchEvaluationReport: vi.fn(),
   runEvaluation: vi.fn(),
   fetchDicts: vi.fn(),
@@ -26,9 +28,11 @@ vi.mock('@/api/indicator', () => ({
   updateIndicatorStatus: mocks.updateIndicatorStatus,
   moveIndicator: mocks.moveIndicator,
   deleteIndicator: mocks.deleteIndicator,
+  downloadIndicatorTemplate: mocks.downloadIndicatorTemplate,
   previewIndicatorImport: mocks.previewIndicatorImport,
   confirmIndicatorImport: mocks.confirmIndicatorImport,
   testIndicator: mocks.testIndicator,
+  testIndicatorFile: mocks.testIndicatorFile,
   fetchEvaluationReport: mocks.fetchEvaluationReport,
   runEvaluation: mocks.runEvaluation
 }))
@@ -96,6 +100,7 @@ const detail = groups[0].items[0]
 
 beforeEach(() => {
   vi.clearAllMocks()
+  localStorage.clear()
   mocks.fetchDicts.mockResolvedValue({
     indicator_extract_mode: [
       { code: 'LLM', name: '大模型提取' },
@@ -127,6 +132,15 @@ beforeEach(() => {
     sourceFragment: '本项目总投资 45,300 万元。',
     elapsedMs: 320
   })
+  mocks.testIndicatorFile.mockResolvedValue({
+    mode: 'LLM',
+    value: '本地材料提取值',
+    confidence: 0.91,
+    sourceDoc: '本地实施方案.txt',
+    sourceFragment: '项目名称：本地材料提取值',
+    message: '本地上传材料已解析 18 字；试提取不写入正式指标值',
+    elapsedMs: 210
+  })
   mocks.fetchEvaluationReport.mockResolvedValue({
     batchNo: 'EVAL-20261201',
     indicatorCount: 2,
@@ -155,6 +169,17 @@ beforeEach(() => {
       }
     ]
   })
+  mocks.downloadIndicatorTemplate.mockResolvedValue(new Blob(['template'], {
+    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+  }))
+  Object.defineProperty(globalThis.URL, 'createObjectURL', {
+    writable: true,
+    value: vi.fn(() => 'blob:indicator-template')
+  })
+  Object.defineProperty(globalThis.URL, 'revokeObjectURL', {
+    writable: true,
+    value: vi.fn()
+  })
   mocks.runEvaluation.mockResolvedValue({
     batchNo: 'EVAL-20261202',
     indicatorCount: 2,
@@ -182,11 +207,135 @@ describe('指标库维护页', () => {
     expect(wrapper.findAll('.tree-node.l1')).toHaveLength(2)
     expect(wrapper.findAll('.tree-node.l2')).toHaveLength(3)
     expect(wrapper.find('.tree-node.l2.sel').text()).toContain('项目名称')
+    expect(wrapper.find('.indicator-tree-list').exists()).toBe(true)
+    expect(wrapper.find('.tree-root-node').exists()).toBe(false)
+    expect(wrapper.find('.rule-batch-entry').exists()).toBe(false)
+    expect(wrapper.findAll('.tree-resizer')).toHaveLength(1)
+    expect(wrapper.find('select').text()).toContain('全部分类')
     expect(wrapper.text()).toContain('共 3 个末级指标')
     expect(wrapper.text()).toContain('启用 1')
     expect(wrapper.text()).toContain('停用 1')
     expect(wrapper.text()).toContain('草稿 1')
-    expect((wrapper.find('.field input').element as HTMLInputElement).value).toBe('IMPL-A01')
+    const codeInput = wrapper.find('.field input')
+    expect((codeInput.element as HTMLInputElement).value).toBe('IMPL-A01')
+    expect(codeInput.attributes('disabled')).toBeDefined()
+  })
+
+  it('指标分类树右边界可拖拽调整宽度并记忆', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const split = wrapper.find('.indicator-split')
+    const resizer = wrapper.find('.tree-resizer')
+    expect(split.attributes('style')).toContain('312px')
+    expect(resizer.attributes('aria-label')).toContain('指标分类树宽度')
+
+    resizer.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 300 }))
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 388 }))
+    await wrapper.vm.$nextTick()
+
+    expect(split.attributes('style')).toContain('400px')
+    expect(document.body.classList.contains('indicator-tree-resizing')).toBe(true)
+
+    window.dispatchEvent(new MouseEvent('mouseup'))
+    await wrapper.vm.$nextTick()
+
+    expect(localStorage.getItem('indicator-definition.tree-width')).toBe('400')
+    expect(document.body.classList.contains('indicator-tree-resizing')).toBe(false)
+  })
+
+  it('指标分类树宽度限制在允许区间，并支持键盘微调', async () => {
+    localStorage.setItem('indicator-definition.tree-width', '240')
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const split = wrapper.find('.indicator-split')
+    const resizer = wrapper.find('.tree-resizer')
+    expect(split.attributes('style')).toContain('260px')
+
+    await resizer.trigger('keydown', { key: 'ArrowRight' })
+    expect(split.attributes('style')).toContain('276px')
+    expect(localStorage.getItem('indicator-definition.tree-width')).toBe('276')
+
+    resizer.element.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, clientX: 0 }))
+    window.dispatchEvent(new MouseEvent('mousemove', { clientX: 5000 }))
+    await wrapper.vm.$nextTick()
+    window.dispatchEvent(new MouseEvent('mouseup'))
+    await wrapper.vm.$nextTick()
+
+    expect(split.attributes('style')).toContain('560px')
+  })
+
+  it('SQL 提取配置只展示 SQL 取数语句，不再展示指标字段输入', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const extractField = wrapper.findAll('.field').find((field) =>
+      field.find('label').text().includes('提取方式')
+    )
+    expect(extractField).toBeTruthy()
+    await extractField!.find('select').setValue('SQL')
+    await flushPromises()
+
+    const labels = wrapper.findAll('label').map((label) => label.text())
+    expect(labels.some((text) => text.includes('指标字段'))).toBe(false)
+    const sqlField = wrapper.findAll('.field').find((field) =>
+      field.find('label').text().includes('SQL 取数语句')
+    )
+    expect(sqlField).toBeTruthy()
+    expect(sqlField!.find('input').exists()).toBe(true)
+  })
+
+  it('一级分类删除入口：非空分类提示先清空，不调删除接口', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const deleteAction = wrapper.findAll('.cat-del')[0]
+    expect(deleteAction.exists()).toBe(true)
+    expect(deleteAction.text()).toBe('×')
+    expect(deleteAction.attributes('aria-label')).toContain('不可删除')
+    await deleteAction.trigger('click')
+    await flushPromises()
+
+    expect(mocks.toast).toHaveBeenCalledWith(
+      expect.stringContaining('仍有指标'),
+      'warn'
+    )
+    expect(wrapper.find('.modal-mask').exists()).toBe(false)
+    expect(mocks.deleteIndicator).not.toHaveBeenCalled()
+  })
+
+  it('空的一级分类确认后调用删除接口', async () => {
+    const emptyGroup = {
+      id: 99,
+      category: 'CUS99',
+      code: 'CUS99',
+      name: '待删除分类',
+      items: []
+    }
+    mocks.fetchIndicatorTree.mockResolvedValueOnce({
+      ...tree,
+      groups: [...groups, emptyGroup]
+    })
+    mocks.deleteIndicator.mockResolvedValueOnce(undefined)
+
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const categoryNode = wrapper.findAll('.tree-node.l1').find((node) => node.text().includes('待删除分类'))
+    expect(categoryNode).toBeTruthy()
+    await categoryNode!.find('.cat-del').trigger('click')
+    await flushPromises()
+
+    const modal = wrapper.find('.modal-mask')
+    expect(modal.text()).toContain('删除指标分类')
+    expect(modal.text()).toContain('待删除分类')
+
+    await modal.find('.modal-foot .btn.danger').trigger('click')
+    await flushPromises()
+
+    expect(mocks.deleteIndicator).toHaveBeenCalledWith(99)
+    expect(mocks.toast).toHaveBeenCalledWith('分类「待删除分类」已删除')
   })
 
   it('模糊查询按关键字与分类请求后端', async () => {
@@ -237,6 +386,12 @@ describe('指标库维护页', () => {
 
     await findButton(wrapper, '试提取').trigger('click')
     await flushPromises()
+
+    const setupText = wrapper.find('.modal').text()
+    expect(setupText).not.toContain('数据来源')
+    expect(setupText).not.toContain('本地材料仅用于本次试提取')
+    expect(setupText).not.toContain('试提取结果不写入正式指标值')
+
     await findButton(wrapper, '开始试提取').trigger('click')
     await flushPromises()
 
@@ -244,6 +399,31 @@ describe('指标库维护页', () => {
     expect(wrapper.find('.modal').text()).toContain('45,300')
     expect(wrapper.find('.modal').text()).toContain('0.96')
     expect(wrapper.find('.modal').text()).toContain('本项目总投资 45,300 万元')
+  })
+
+  it('支持上传本地材料并调用文件试提取接口', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await findButton(wrapper, '试提取').trigger('click')
+    await flushPromises()
+
+    const fileInput = wrapper.find('input[type="file"]')
+    const file = new File(['项目名称：本地材料提取值'], '本地实施方案.txt', { type: 'text/plain' })
+    Object.defineProperty(fileInput.element, 'files', { value: [file], configurable: true })
+    await fileInput.trigger('change')
+
+    expect(wrapper.find('.modal').text()).toContain('本地实施方案.txt')
+    expect(mocks.testIndicatorFile).not.toHaveBeenCalled()
+
+    await findButton(wrapper, '开始试提取').trigger('click')
+    await flushPromises()
+
+    expect(mocks.testIndicatorFile).toHaveBeenCalledTimes(1)
+    expect(mocks.testIndicatorFile).toHaveBeenCalledWith(11, file)
+    expect(mocks.testIndicator).not.toHaveBeenCalled()
+    expect(wrapper.find('.modal').text()).toContain('本地材料提取值')
+    expect(wrapper.find('.modal').text()).toContain('本地上传材料已解析')
   })
 
   it('新增指标按草稿状态提交', async () => {
@@ -261,6 +441,22 @@ describe('指标库维护页', () => {
     )
   })
 
+  it('下载真实指标导入模板文件', async () => {
+    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await findButton(wrapper, '导入').trigger('click')
+    await findButton(wrapper, '下载模板').trigger('click')
+    await flushPromises()
+
+    expect(mocks.downloadIndicatorTemplate).toHaveBeenCalledTimes(1)
+    expect(clickSpy).toHaveBeenCalled()
+    clickSpy.mockRestore()
+    expect(globalThis.URL.createObjectURL).toHaveBeenCalled()
+    expect(globalThis.URL.revokeObjectURL).toHaveBeenCalledWith('blob:indicator-template')
+  })
+
   it('导入先解析预览再确认入库', async () => {
     mocks.previewIndicatorImport.mockResolvedValue({
       total: 2,
@@ -276,17 +472,28 @@ describe('指标库维护页', () => {
     await flushPromises()
 
     await findButton(wrapper, '导入').trigger('click')
+
+    expect(wrapper.findAll('.imp-ix')).toHaveLength(0)
+    expect(wrapper.find('.imp-file').classes()).not.toContain('selected')
+
     const fileInput = wrapper.find('.imp-file input[type="file"]')
     Object.defineProperty(fileInput.element, 'files', {
       value: [new File(['demo'], '指标导入模板.xlsx')],
       configurable: true
     })
     await fileInput.trigger('change')
+
+    expect(wrapper.find('.imp-file').classes()).toContain('selected')
+    expect(wrapper.find('.imp-file-meta b').text()).toBe('指标导入模板.xlsx')
+    expect(findButton(wrapper, '解析预览').exists()).toBe(true)
+
     await findButton(wrapper, '解析预览').trigger('click')
     await flushPromises()
 
     expect(wrapper.text()).toContain('IMPL-A09')
     expect(wrapper.text()).toContain('与现有指标重名')
+    expect(wrapper.find('.imp-stats').text()).toContain('读取行数')
+    expect(findButton(wrapper, '确认导入（1）').exists()).toBe(true)
 
     await findButton(wrapper, '确认导入').trigger('click')
     await flushPromises()
@@ -294,6 +501,35 @@ describe('指标库维护页', () => {
     expect(mocks.confirmIndicatorImport).toHaveBeenCalledWith(expect.arrayContaining([
       expect.objectContaining({ name: '绩效目标表完整性', status: 'OK' })
     ]))
+  })
+
+  it('导入弹窗支持拖拽选择、移除文件和格式校验', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await findButton(wrapper, '导入').trigger('click')
+
+    await wrapper.find('.imp-file').trigger('drop', {
+      dataTransfer: { files: [new File(['demo'], '指标导入模板.xlsx')] }
+    })
+    await flushPromises()
+
+    expect(wrapper.find('.imp-file').classes()).toContain('selected')
+    expect(wrapper.find('.imp-file-meta b').text()).toBe('指标导入模板.xlsx')
+
+    await wrapper.find('.imp-file-remove').trigger('click')
+    expect(wrapper.find('.imp-file').classes()).not.toContain('selected')
+    expect(wrapper.find('.imp-upload-text').exists()).toBe(true)
+
+    const invalidInput = wrapper.find('.imp-file input[type="file"]')
+    Object.defineProperty(invalidInput.element, 'files', {
+      value: [new File(['demo'], '指标.txt')],
+      configurable: true
+    })
+    await invalidInput.trigger('change')
+
+    expect(mocks.toast).toHaveBeenCalledWith('仅支持 .xlsx / .xls 格式文件', 'warn')
+    expect(wrapper.find('.imp-file').classes()).not.toContain('selected')
   })
 
   it('打开评测报告并支持重新评测', async () => {

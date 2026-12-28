@@ -2,6 +2,7 @@ package cn.com.css.system.service;
 
 import cn.com.css.system.dto.DeptOverviewVO;
 import cn.com.css.system.dto.DeptRequest;
+import cn.com.css.system.dto.DeptSealLogVO;
 import cn.com.css.system.entity.SysDept;
 
 import org.springframework.web.multipart.MultipartFile;
@@ -45,6 +46,9 @@ public interface DeptService {
      * 读取部门印章文件，供鉴权接口输出。
      */
     SealFile readSeal(Long id);
+
+    /** 最近的印章变更记录（原型查看弹窗展示最近 3 条）。 */
+    List<DeptSealLogVO> listSealLogs(Long id);
 
     void removeSeal(Long id);
 }

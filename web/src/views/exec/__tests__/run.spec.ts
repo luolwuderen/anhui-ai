@@ -53,7 +53,7 @@ const workbench = {
       projectType: '产业园区基础设施',
       fundField: '产业园区基础设施领域',
       applyAmount: 28500,
-      maturity: 100,
+      materialCompleteness: 100,
       projectStatus: 'PENDING',
       progress: 0,
       reviewStatus: 'PENDING',
@@ -69,7 +69,7 @@ const workbench = {
       projectType: '保障性安居工程',
       fundField: '保障性安居领域',
       applyAmount: 15200,
-      maturity: 33,
+      materialCompleteness: 33,
       projectStatus: 'PASS',
       progress: 100,
       reviewStatus: 'PENDING',
@@ -148,6 +148,17 @@ describe('执行工作台（原型布局）', () => {
     expect(first.find('.rx-pcell').text()).toContain('待执行')
     expect(first.find('.rx-pcell').text()).toContain('0%')
     expect(first.find('.rx-res').text()).toContain('暂无审核记录')
+  })
+
+  it('材料完整度未登记时展示“未登记”而不是伪造 0%', async () => {
+    const data = JSON.parse(JSON.stringify(workbench))
+    data.rows = [{ ...data.rows[0], materialCompleteness: null }]
+    mocks.fetchExecWorkbench.mockResolvedValueOnce(data)
+
+    const view = await mountRun()
+    const tag = view.findAll('.pm-tb tbody tr')[0].find('.tag.gray')
+
+    expect(tag.text()).toBe('未登记')
   })
 
   it('已出结论的项目展示审核结果与上次轮次', async () => {

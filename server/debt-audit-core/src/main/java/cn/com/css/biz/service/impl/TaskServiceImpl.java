@@ -6,11 +6,13 @@ import cn.com.css.biz.dto.SaveTaskRequest;
 import cn.com.css.biz.dto.TaskDetailVO;
 import cn.com.css.biz.dto.TaskVO;
 import cn.com.css.biz.entity.BizProject;
+import cn.com.css.biz.entity.BizAuditReport;
 import cn.com.css.biz.entity.BizProjectAssignment;
 import cn.com.css.biz.entity.BizProjectFlowLog;
 import cn.com.css.biz.entity.BizTask;
 import cn.com.css.biz.entity.BizTaskRun;
 import cn.com.css.biz.entity.BizTaskRunProject;
+import cn.com.css.biz.mapper.BizAuditReportMapper;
 import cn.com.css.biz.mapper.BizProjectAssignmentMapper;
 import cn.com.css.biz.mapper.BizProjectFlowLogMapper;
 import cn.com.css.biz.mapper.BizProjectMapper;
@@ -36,11 +38,11 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
-import java.util.stream.Collectors;
 
 @Service
 @RequiredArgsConstructor
@@ -56,6 +58,7 @@ public class TaskServiceImpl implements TaskService {
     private final BizTaskRunProjectMapper taskRunProjectMapper;
     private final BizProjectAssignmentMapper assignmentMapper;
     private final BizProjectFlowLogMapper flowLogMapper;
+    private final BizAuditReportMapper reportMapper;
     private final ObjectProvider<TaskWorkflowGateway> workflowGateway;
 
     @Override
@@ -174,10 +177,47 @@ public class TaskServiceImpl implements TaskService {
         if (BizTask.STATUS_PUBLISHED.equals(task.getPublishStatus())) {
             throw new BizException("已发布任务需先停用后才能删除");
         }
-        assignmentMapper.delete(new LambdaQueryWrapper<BizProjectAssignment>()
+
+        List<String> historyTypes = new ArrayList<>();
+        long runCount = taskRunMapper.selectCount(new LambdaQueryWrapper<BizTaskRun>()
+                .eq(BizTaskRun::getTaskId, id));
+        long runProjectCount = taskRunProjectMapper.selectCount(new LambdaQueryWrapper<BizTaskRunProject>()
+                .eq(BizTaskRunProject::getTaskId, id));
+        if (runCount > 0 || runProjectCount > 0) {
+            historyTypes.add("执行");
+        }
+
+        long reviewCount = taskRunProjectMapper.selectCount(new LambdaQueryWrapper<BizTaskRunProject>()
+                .eq(BizTaskRunProject::getTaskId, id)
+                .and(wrapper -> wrapper
+                        .ne(BizTaskRunProject::getReviewStatus, BizTaskRunProject.REVIEW_PENDING)
+                        .or().isNotNull(BizTaskRunProject::getReviewResult)
+                        .or().isNotNull(BizTaskRunProject::getReviewerId)
+                        .or().isNotNull(BizTaskRunProject::getReviewTime)
+                        .or().gt(BizTaskRunProject::getConfirmedCount, 0)));
+        if (reviewCount > 0) {
+            historyTypes.add("复核");
+        }
+
+        long reportCount = reportMapper.selectCount(new LambdaQueryWrapper<BizAuditReport>()
+                .eq(BizAuditReport::getTaskId, id));
+        if (reportCount > 0) {
+            historyTypes.add("报告");
+        }
+
+        long assignmentCount = assignmentMapper.selectCount(new LambdaQueryWrapper<BizProjectAssignment>()
                 .eq(BizProjectAssignment::getTaskId, id));
-        flowLogMapper.delete(new LambdaQueryWrapper<BizProjectFlowLog>()
+        long flowLogCount = flowLogMapper.selectCount(new LambdaQueryWrapper<BizProjectFlowLog>()
                 .eq(BizProjectFlowLog::getTaskId, id));
+        if (assignmentCount > 0 || flowLogCount > 0) {
+            historyTypes.add("项目分配与流转");
+        }
+
+        if (!historyTypes.isEmpty()) {
+            throw new BizException("该任务已存在" + String.join("、", historyTypes)
+                    + "记录，为保留审计与流转轨迹不能删除；可停用任务");
+        }
+
         taskProjectMapper.deleteByTaskId(id);
         taskMapper.deleteById(id);
     }
@@ -306,12 +346,12 @@ public class TaskServiceImpl implements TaskService {
         }
 
         Set<Long> currentIds = new HashSet<>(taskProjectMapper.selectProjectIds(vo.getId()));
-        Set<Long> lastRunIds = taskRunProjectMapper.selectByRunId(latestRun.getId()).stream()
-                .map(BizTaskRunProject::getProjectId)
-                .filter(Objects::nonNull)
-                .collect(Collectors.toSet());
-        vo.setAddedCount((int) currentIds.stream().filter(id -> !lastRunIds.contains(id)).count());
-        vo.setRemovedCount((int) lastRunIds.stream().filter(id -> !currentIds.contains(id)).count());
+        // 增量轮次只包含本次事件项目，不能直接用最新一轮集合做差，否则未参与本轮的旧项目会被误报为移出。
+        // 基线取最近一次全量轮次及其后的增量轮次并集。
+        Set<Long> baselineIds = new HashSet<>(
+                taskRunProjectMapper.selectBaselineProjectIds(vo.getId()));
+        vo.setAddedCount((int) currentIds.stream().filter(id -> !baselineIds.contains(id)).count());
+        vo.setRemovedCount((int) baselineIds.stream().filter(id -> !currentIds.contains(id)).count());
     }
 
     private JsonNode readConfig(String configJson) {

@@ -20,6 +20,10 @@ public class BizTaskRun {
     /** 执行引擎：内置执行器（未绑定工作流时的历史行为） */
     public static final String ENGINE_BUILTIN = "BUILTIN";
 
+    /** 执行范围：整份任务清单 / 仅事件新增项目 */
+    public static final String SCOPE_FULL = "FULL";
+    public static final String SCOPE_INCREMENTAL = "INCREMENTAL";
+
     @TableId(type = IdType.AUTO)
     private Long id;
     private Long taskId;
@@ -29,6 +33,8 @@ public class BizTaskRun {
     private Long workflowRunId;
     /** 执行引擎：WORKFLOW / BUILTIN */
     private String engine;
+    /** 执行范围：FULL / INCREMENTAL */
+    private String execScope;
     private String errorMessage;
     private Integer totalCount;
     private Integer passCount;

@@ -18,4 +18,5 @@ public class UserVO {
     private LocalDateTime lastLoginTime;
     private LocalDateTime createTime;
     private String roleNames;
+    private String dataScope;
 }

@@ -23,7 +23,8 @@ public class BizPilotProject {
     private String unit;
     private String projectType;
     private BigDecimal applyAmount;
-    private Integer maturity;
+    /** 创建试点批次时的材料完整度快照（百分比）。 */
+    private Integer materialCompleteness;
     private Long runId;
     private Long runProjectId;
     private String status;

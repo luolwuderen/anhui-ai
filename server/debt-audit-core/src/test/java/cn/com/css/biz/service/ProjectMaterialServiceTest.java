@@ -41,13 +41,17 @@ class ProjectMaterialServiceTest {
     private ApplicationEventPublisher eventPublisher;
 
     private ProjectMaterialService service;
+    private BizProject project;
 
     @BeforeEach
     void setUp() {
-        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
-                BizProjectFile.class);
+        MybatisConfiguration configuration = new MybatisConfiguration();
+        MapperBuilderAssistant assistant = new MapperBuilderAssistant(configuration, "");
+        TableInfoHelper.initTableInfo(assistant, BizProjectFile.class);
+        TableInfoHelper.initTableInfo(assistant, BizProject.class);
+        project = project();
         service = new ProjectMaterialServiceImpl(projectMapper, fileMapper, eventPublisher);
-        lenient().when(projectMapper.selectById(1L)).thenReturn(project());
+        lenient().when(projectMapper.selectById(1L)).thenReturn(project);
         lenient().when(fileMapper.selectById(11L)).thenReturn(file(11L, 1, 0));
     }
 
@@ -61,6 +65,8 @@ class ProjectMaterialServiceTest {
         ProjectMaterialVO vo = service.markUploaded(1L, 11L, true);
 
         assertThat(vo.isCompleted()).isTrue();
+        assertThat(project.getMaterialCompleteness()).isEqualTo(100);
+        verify(projectMapper).update(any(), any());
         ArgumentCaptor<Object> captor = ArgumentCaptor.forClass(Object.class);
         verify(eventPublisher).publishEvent(captor.capture());
         ProjectDataReadyEvent event = (ProjectDataReadyEvent) captor.getValue();
@@ -92,6 +98,8 @@ class ProjectMaterialServiceTest {
 
         assertThat(vo.isCompleted()).isFalse();
         assertThat(vo.getRequiredCount()).isZero();
+        assertThat(project.getMaterialCompleteness()).isNull();
+        verify(projectMapper).update(any(), any());
         verify(eventPublisher, never()).publishEvent(any());
     }
 

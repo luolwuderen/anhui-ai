@@ -18,6 +18,14 @@ public class WorkflowVO {
     private String version;
     /** 编排模式 DAG（图形）/ STEP（有序步骤） */
     private String pipelineMode;
+    /** 执行引擎 LOCAL / DIFY */
+    private String engineType;
+    /** Dify 应用 ID（engineType=DIFY 或已绑定时返回） */
+    private String difyAppId;
+    /** 当前流程专属 Dify 画布地址（由后端按代理配置生成） */
+    private String difyEmbedUrl;
+    /** Dify 应用凭证与嵌入地址是否就绪 */
+    private Boolean difyReady;
     private Integer versionNo;
     private String failStrategy;
     private Integer nodeCount;

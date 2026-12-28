@@ -60,16 +60,28 @@ public record DifyConfig(
      * 静态资源同样经 {@code /dify/**} 代理，浏览器侧保持同源。
      */
     public String embedUrl() {
-        if (!enabled || !notBlank(appId)) {
+        return embedUrl(appId);
+    }
+
+    /** 生成指定 Dify 应用的画布地址，用于一条本地流程绑定一个独立 Dify App。 */
+    public String embedUrl(String targetAppId) {
+        if (!enabled || !notBlank(targetAppId)) {
             return "";
         }
         if (proxyEnabled) {
-            return "/dify/app/" + appId + "/workflow";
+            return "/dify/app/" + targetAppId + "/workflow";
         }
         if (!notBlank(consoleBaseUrl)) {
             return "";
         }
-        return stripTrailingSlash(consoleBaseUrl) + "/app/" + appId + "/workflow";
+        return stripTrailingSlash(consoleBaseUrl) + "/app/" + targetAppId + "/workflow";
+    }
+
+    /** 派生指定应用凭证的调用配置，其余地址、用户和超时沿用全局参数。 */
+    public DifyConfig withAppCredential(String targetAppId, String targetApiKey) {
+        return new DifyConfig(
+                enabled, consoleBaseUrl, apiBaseUrl, targetAppId, targetApiKey, user, timeoutSeconds,
+                proxyEnabled, proxyTarget, proxyStripPrefix, toolToken, toolTokenPrevious);
     }
 
     /** 代理转发目标：优先 dify.proxy.target，未填写时回落控制台地址；未开启代理返回空串。 */

@@ -37,6 +37,11 @@ public interface IndicatorService {
     void delete(Long id);
 
     /**
+     * 生成指标导入模板（含表头、示例和分类/提取方式下拉）。
+     */
+    byte[] importTemplate();
+
+    /**
      * Excel 导入预览：解析模板并逐行校验分类、重名与文件内重复，预分配指标编码。
      */
     IndicatorImportPreviewVO importPreview(MultipartFile file);
@@ -47,7 +52,12 @@ public interface IndicatorService {
     int importConfirm(List<IndicatorImportRow> rows, String operator);
 
     /**
-     * 试提取：SQL 取数 / 片段定位 / 大模型提取均以演示实现返回结果，不写入正式指标值。
+     * 试提取：SQL 取数 / 片段定位 / 大模型提取返回结果，不写入正式指标值。
      */
     IndicatorTestResultVO test(Long id, IndicatorTestRequest request);
+
+    /**
+     * 上传本地材料并立即试提取：文件只在请求内解析，不写入材料库或正式指标值。
+     */
+    IndicatorTestResultVO testUpload(Long id, MultipartFile file);
 }

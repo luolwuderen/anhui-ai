@@ -6,7 +6,8 @@ const mocks = vi.hoisted(() => ({
   saveConclusionConfig: vi.fn(),
   previewConclusion: vi.fn(),
   fetchDicts: vi.fn(),
-  toast: vi.fn()
+  toast: vi.fn(),
+  confirm: vi.fn()
 }))
 
 vi.mock('@/api/rule', () => ({
@@ -16,6 +17,9 @@ vi.mock('@/api/rule', () => ({
 }))
 vi.mock('@/api/system', () => ({ fetchDicts: mocks.fetchDicts }))
 vi.mock('@/utils/feedback', () => ({ toast: mocks.toast }))
+vi.mock('element-plus', () => ({
+  ElMessageBox: { confirm: mocks.confirm }
+}))
 
 import ConclusionPage from '@/views/rule/conclusion.vue'
 
@@ -29,6 +33,7 @@ const config = {
       elemType: 'ENUM',
       required: 1,
       description: '审核项结论取值',
+      showFlag: 1,
       sortNo: 1,
       status: 'EFFECTIVE',
       items: [
@@ -44,6 +49,7 @@ const config = {
       name: '项目结论取值',
       elemType: 'ENUM',
       required: 1,
+      showFlag: 1,
       sortNo: 1,
       status: 'EFFECTIVE',
       items: [
@@ -95,6 +101,7 @@ beforeEach(() => {
   mocks.fetchConclusionConfig.mockResolvedValue(config)
   mocks.fetchDicts.mockResolvedValue(dictMap)
   mocks.saveConclusionConfig.mockResolvedValue(config)
+  mocks.confirm.mockResolvedValue('confirm')
   mocks.previewConclusion.mockResolvedValue({
     projectConclusion: 'PC-02',
     conclusionName: '建议不通过',
@@ -115,6 +122,81 @@ describe('评审结论管理页', () => {
     expect(wrapper.findAll('.con-elem-main .rule-tb tbody tr')).toHaveLength(3)
     const values = wrapper.findAll('.con-elem-main .rule-tb tbody input').map((input) => (input.element as HTMLInputElement).value)
     expect(values).toContain('建议不通过')
+    expect(wrapper.find('.con-elem-title').text()).toBe('结论状态')
+    expect(wrapper.find('.con-elem-title-line .tag.green').text()).toBe('启用')
+    expect(wrapper.findAll('.con-elem-action').map((button) => button.text())).toEqual(['停用', '删除要素'])
+  })
+
+  it('文本要素主区域展示 AI 提示词，基础信息折叠收纳', async () => {
+    const textElem = {
+      id: 2,
+      scope: 'ITEM',
+      code: 'BASIS',
+      name: '判定依据',
+      elemType: 'TEXT',
+      required: 0,
+      description: '可回溯依据',
+      prompt: '请输出判定依据',
+      textTemplate: '',
+      showFlag: 1,
+      sortNo: 2,
+      status: 'EFFECTIVE',
+      items: []
+    }
+    mocks.fetchConclusionConfig.mockResolvedValueOnce({
+      ...config,
+      elems: [textElem, ...config.elems]
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.findAll('.con-elem-item')[0].trigger('click')
+    expect(wrapper.find('.con-elem-prompt label').text()).toBe('AI 提示词')
+    expect((wrapper.find('.con-elem-prompt textarea').element as HTMLTextAreaElement).value).toBe('请输出判定依据')
+    expect(wrapper.find('.con-elem-meta').exists()).toBe(true)
+    expect(wrapper.find('.con-elem-meta summary').text()).toBe('基础信息')
+  })
+
+  it('停用要素后状态与展示标记随配置保存', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const toggleButton = wrapper.findAll('.con-elem-action')[0]
+    expect(toggleButton.text()).toBe('停用')
+    await toggleButton.trigger('click')
+    await flushPromises()
+    expect(wrapper.findAll('.con-elem-action')[0].text()).toBe('启用')
+
+    const saveButton = wrapper.findAll('button').find((button) => button.text().includes('保存配置'))
+    await saveButton!.trigger('click')
+    await flushPromises()
+
+    const payload = mocks.saveConclusionConfig.mock.calls[0][0]
+    const elem = payload.elems.find((item: any) => item.code === 'RESULT')
+    expect(elem).toMatchObject({ status: 'DISABLED', showFlag: 0 })
+  })
+
+  it('确认删除要素后从集合移除并随保存提交', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.findAll('.con-elem-action')[1].trigger('click')
+    await flushPromises()
+
+    expect(mocks.confirm).toHaveBeenCalledWith(
+      expect.stringContaining('删除要素「结论状态」'),
+      '删除结论要素',
+      expect.any(Object)
+    )
+    expect(wrapper.findAll('.con-elem-item')).toHaveLength(0)
+
+    const saveButton = wrapper.findAll('button').find((button) => button.text().includes('保存配置'))
+    await saveButton!.trigger('click')
+    await flushPromises()
+
+    const payload = mocks.saveConclusionConfig.mock.calls[0][0]
+    expect(payload.elems.filter((elem: any) => elem.scope === 'ITEM')).toHaveLength(0)
+    expect(payload.elems.some((elem: any) => elem.code === 'PRES')).toBe(true)
   })
 
   it('切换到项目结论后展示判定规则与兜底说明', async () => {

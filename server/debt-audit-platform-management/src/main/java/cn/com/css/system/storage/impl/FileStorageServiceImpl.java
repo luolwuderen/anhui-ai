@@ -26,9 +26,9 @@ import java.util.UUID;
 @Service
 public class FileStorageServiceImpl implements FileStorageService {
 
-    /** 单文件上限 3MB，与 spring.servlet.multipart 配置保持一致 */
-    private static final long MAX_SIZE = 3L * 1024 * 1024;
-    private static final List<String> ALLOWED_EXT = List.of("png", "jpg", "jpeg", "webp");
+    /** 原型约束：JPG/PNG 且不超过 2MB；外层 multipart 限制略宽以便返回友好业务提示。 */
+    private static final long MAX_SIZE = 2L * 1024 * 1024;
+    private static final List<String> ALLOWED_EXT = List.of("png", "jpg", "jpeg");
     private static final DateTimeFormatter MONTH = DateTimeFormatter.ofPattern("yyyyMM");
 
     private final Path root;
@@ -43,12 +43,12 @@ public class FileStorageServiceImpl implements FileStorageService {
             throw new BizException("请选择要上传的文件");
         }
         if (file.getSize() > MAX_SIZE) {
-            throw new BizException("文件不能超过 3MB");
+            throw new BizException("印章图片不能超过 2MB");
         }
         String ext = StringUtils.getFilenameExtension(file.getOriginalFilename());
         ext = ext == null ? "" : ext.toLowerCase(Locale.ROOT);
         if (!ALLOWED_EXT.contains(ext)) {
-            throw new BizException("仅支持 PNG / JPG / WEBP 图片");
+            throw new BizException("印章图片仅支持 JPG / PNG 格式");
         }
         String contentType = file.getContentType();
         if (contentType == null || !contentType.startsWith("image/")) {

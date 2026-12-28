@@ -3,6 +3,8 @@ package cn.com.css.biz.controller;
 import cn.com.css.biz.dto.WorkflowDebugNodeRequest;
 import cn.com.css.biz.dto.WorkflowDebugResumeRequest;
 import cn.com.css.biz.dto.WorkflowDebugRunRequest;
+import cn.com.css.biz.dto.WorkflowDifyBindRequest;
+import cn.com.css.biz.dto.WorkflowDifyBindingVO;
 import cn.com.css.biz.dto.WorkflowModeRequest;
 import cn.com.css.biz.dto.WorkflowNodeLogVO;
 import cn.com.css.biz.dto.WorkflowNodeSpecVO;
@@ -14,6 +16,7 @@ import cn.com.css.biz.dto.WorkflowStepSaveRequest;
 import cn.com.css.biz.dto.WorkflowVO;
 import cn.com.css.biz.dto.WorkflowVersionVO;
 import cn.com.css.biz.service.WorkflowDesignService;
+import cn.com.css.biz.service.WorkflowDifyBindingService;
 import cn.com.css.biz.service.WorkflowService;
 import cn.com.css.biz.workflow.dsl.WorkflowValidation;
 import cn.com.css.biz.workflow.engine.NodeDebugResult;
@@ -41,6 +44,7 @@ public class WorkflowController {
 
     private final WorkflowService workflowService;
     private final WorkflowDesignService designService;
+    private final WorkflowDifyBindingService difyBindingService;
 
     @GetMapping
     @PreAuthorize("hasAuthority('workflow:design')")
@@ -106,7 +110,31 @@ public class WorkflowController {
     @GetMapping("/{id}")
     @PreAuthorize("hasAuthority('workflow:design')")
     public Result<WorkflowVO> detail(@PathVariable Long id) {
-        return Result.ok(workflowService.detail(id));
+        WorkflowVO detail = workflowService.detail(id);
+        WorkflowDifyBindingVO binding = difyBindingService.getBinding(id);
+        detail.setDifyAppId(binding.getAppId());
+        detail.setDifyEmbedUrl(binding.getEmbedUrl());
+        detail.setDifyReady(binding.getReady());
+        if (binding.getEngineType() != null) {
+            detail.setEngineType(binding.getEngineType());
+        }
+        return Result.ok(detail);
+    }
+
+    /** 查询流程与独立 Dify 应用的绑定和嵌入地址（不返回密钥）。 */
+    @GetMapping("/{id}/dify-binding")
+    @PreAuthorize("hasAuthority('workflow:design')")
+    public Result<WorkflowDifyBindingVO> difyBinding(@PathVariable Long id) {
+        return Result.ok(difyBindingService.getBinding(id));
+    }
+
+    /** 自动创建或绑定独立 Dify Workflow App，并保存该应用的 Service API Key。 */
+    @PostMapping("/{id}/dify/bind")
+    @AuditLog(module = "工作流编排", action = "绑定 Dify 应用")
+    @PreAuthorize("hasAuthority('workflow:save')")
+    public Result<WorkflowDifyBindingVO> bindDify(@PathVariable Long id,
+                                                   @RequestBody(required = false) WorkflowDifyBindRequest request) {
+        return Result.ok(difyBindingService.bind(id, request));
     }
 
     @PostMapping("/validate")

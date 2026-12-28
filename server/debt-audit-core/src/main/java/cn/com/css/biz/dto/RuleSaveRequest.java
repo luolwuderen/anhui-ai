@@ -16,6 +16,7 @@ public class RuleSaveRequest {
     private String code;
     private String name;
     private String analysisType;
+    private Long categoryId;
     private String ruleType;
     private String l1;
     private String l2;

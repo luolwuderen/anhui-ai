@@ -5,6 +5,7 @@ import cn.com.css.biz.dto.ProjectDeleteResultVO;
 import cn.com.css.biz.dto.ProjectImportRequest;
 import cn.com.css.biz.dto.ProjectImportResultVO;
 import cn.com.css.biz.dto.ProjectImportRow;
+import cn.com.css.biz.event.ProjectDataReadyEvent;
 import cn.com.css.biz.dto.ProjectOptionsVO;
 import cn.com.css.biz.dto.ProjectVO;
 import cn.com.css.biz.entity.BizProject;
@@ -35,19 +36,26 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
+import java.util.UUID;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class ProjectServiceImpl implements ProjectService {
 
     private final BizProjectMapper projectMapper;
@@ -61,6 +69,7 @@ public class ProjectServiceImpl implements ProjectService {
     private final BizTaskProjectMapper taskProjectMapper;
     private final ProjectExcelParser excelParser;
     private final RegionService regionService;
+    private final ApplicationEventPublisher eventPublisher;
 
     @Override
     public PageResult<ProjectVO> page(PageQuery query, String keyword, String region, String regionCode,
@@ -126,12 +135,15 @@ public class ProjectServiceImpl implements ProjectService {
         vo.setProjectType(project.getProjectType());
         vo.setFundField(project.getFundField());
         vo.setApplyAmount(project.getApplyAmount());
+        vo.setBondTerm(project.getBondTerm());
 
         BizProjectArchive archive = archiveMapper.selectById(projectId);
         if (archive != null) {
             vo.setDept(archive.getDept());
             vo.setInvestAmount(archive.getInvestAmount());
-            vo.setBondTerm(archive.getBondTerm());
+            if (StringUtils.hasText(archive.getBondTerm())) {
+                vo.setBondTerm(archive.getBondTerm());
+            }
             vo.setBuildStatus(archive.getBuildStatus());
             vo.setStartDate(archive.getStartDate());
             vo.setAnnualCost(archive.getAnnualCost());
@@ -162,6 +174,8 @@ public class ProjectServiceImpl implements ProjectService {
             throw new BizException("请至少选择 1 个待导入项目");
         }
         ProjectImportResultVO result = new ProjectImportResultVO();
+        List<Long> importedProjectIds = new ArrayList<>();
+        Set<String> batches = new LinkedHashSet<>();
         for (ProjectImportRow row : request.getProjects()) {
             if (Boolean.FALSE.equals(row.getValid())) {
                 result.setSkipped(result.getSkipped() + 1);
@@ -191,13 +205,67 @@ public class ProjectServiceImpl implements ProjectService {
             project.setProjectType(row.getProjectType());
             project.setFundField(row.getFundField());
             project.setApplyAmount(row.getApplyAmount());
-            project.setMaturity(33);
+            // 新材料清单尚未登记，完整度留空；后续由材料登记/上传动作按实际必传材料计算。
+            project.setMaterialCompleteness(null);
+            project.setBondTerm(normalizeBondTerm(row.getBondTerm()));
             project.setStatus(1);
             projectMapper.insert(project);
             markCandidateImported(code);
+            if (project.getId() != null) {
+                importedProjectIds.add(project.getId());
+            }
+            if (StringUtils.hasText(project.getBatch())) {
+                batches.add(project.getBatch().trim());
+            }
             result.setImported(result.getImported() + 1);
         }
+        if (!importedProjectIds.isEmpty()) {
+            publishProjectNewAfterCommit(importedProjectIds, batches, result.getSkipped());
+        } else {
+            log.warn("项目导入成功 {} 个但未取得生成 ID，跳过 PROJECT_NEW 事件发布", result.getImported());
+        }
         return result;
+    }
+
+    /**
+     * 导入事务提交后发布批次级 PROJECT_NEW 事件，供 AUTO 任务匹配并生成触发记录。
+     * 事件不带单个 projectId，语义与中间库同步的 PROJECT_NEW 批次事件一致；
+     * 若事务回滚则不发布，避免调度器读到未提交项目。
+     */
+    private void publishProjectNewAfterCommit(List<Long> importedProjectIds, Set<String> batches,
+                                              int skippedCount) {
+        String batchText = batches.isEmpty() ? "未填写批次" : String.join("/", batches);
+        if (batchText.length() > 180) {
+            batchText = batchText.substring(0, 180);
+        }
+        String eventKey = "PROJECT-IMPORT-" + UUID.randomUUID().toString().replace("-", "");
+        String eventBatch = "页面/Excel 导入 " + importedProjectIds.size()
+                + " 个项目（批次：" + batchText + "）";
+        ProjectDataReadyEvent event = new ProjectDataReadyEvent(
+                ProjectDataReadyEvent.PROJECT_NEW, eventKey, eventBatch, null,
+                importedProjectIds.size(), skippedCount, null,
+                List.copyOf(importedProjectIds), LocalDateTime.now());
+        if (TransactionSynchronizationManager.isSynchronizationActive()) {
+            TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+                @Override
+                public void afterCommit() {
+                    publishProjectNewEvent(event);
+                }
+            });
+        } else {
+            publishProjectNewEvent(event);
+        }
+    }
+
+    private void publishProjectNewEvent(ProjectDataReadyEvent event) {
+        try {
+            eventPublisher.publishEvent(event);
+            log.info("项目导入完成，发布 PROJECT_NEW 事件 {}，成功 {} 个",
+                    event.eventKey(), event.successCount());
+        } catch (RuntimeException e) {
+            // 事件派发失败不改变导入结果；任务侧可通过后续导入、材料事件或手工触发补偿。
+            log.warn("项目导入 PROJECT_NEW 事件发布失败：{}", e.getMessage());
+        }
     }
 
     @Override
@@ -236,6 +304,14 @@ public class ProjectServiceImpl implements ProjectService {
     private boolean projectCodeExists(String projectCode) {
         return projectMapper.selectCount(new LambdaQueryWrapper<BizProject>()
                 .eq(BizProject::getProjectCode, projectCode)) > 0;
+    }
+
+    private String normalizeBondTerm(String bondTerm) {
+        if (!StringUtils.hasText(bondTerm)) {
+            return null;
+        }
+        String value = bondTerm.trim();
+        return value.matches("\\d+(\\.\\d+)?") ? value + " 年" : value;
     }
 
     private void markCandidateImported(String projectCode) {

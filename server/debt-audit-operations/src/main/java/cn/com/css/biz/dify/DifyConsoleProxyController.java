@@ -187,7 +187,9 @@ public class DifyConsoleProxyController {
             if (name == null || HOP_BY_HOP.contains(name.toLowerCase(Locale.ROOT))) {
                 continue;
             }
-            if (replaceCookie && "cookie".equalsIgnoreCase(name)) {
+            if (replaceCookie && ("cookie".equalsIgnoreCase(name) || "x-csrf-token".equalsIgnoreCase(name))) {
+                // 托管会话下浏览器里的旧 Cookie/CSRF 可能来自 8088 直连或上一轮会话；
+                // 会话 Cookie 已替换为后端注入值，CSRF 头也必须一起替换，否则 Dify 写接口 401。
                 continue;
             }
             java.util.Collections.list(request.getHeaders(name))
@@ -195,8 +197,7 @@ public class DifyConsoleProxyController {
         }
         if (replaceCookie) {
             builder.header("Cookie", mergeCookie(request.getHeader("Cookie"), injectedCookie));
-            // Dify 校验 CSRF 要求请求头与 Cookie 一致；浏览器未带时用注入会话补齐
-            if (request.getHeader("X-CSRF-Token") == null && csrfToken != null && !csrfToken.isBlank()) {
+            if (csrfToken != null && !csrfToken.isBlank()) {
                 builder.header("X-CSRF-Token", csrfToken);
             }
         }

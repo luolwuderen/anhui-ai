@@ -54,10 +54,9 @@
               <span class="oi-i"><em>负责人</em><b>{{ currentDept?.leader || '—' }}</b></span>
               <span class="oi-i"><em>上级</em><b>{{ parentName || '—' }}</b></span>
               <span class="oi-i"><em>账号</em><b>{{ currentDept?.userCount || 0 }} 个</b></span>
-              <span class="oi-i"><em>印章</em><b>{{ currentDept?.sealUrl ? '已上传' : '未上传' }}</b>
-                <button class="link-btn" v-perm="'system:dept:update'" @click="openSeal(currentDept)">
-                  {{ currentDept?.sealUrl ? '查看' : '上传' }}
-                </button>
+              <span class="oi-i"><em>印章</em>
+                <a v-if="currentDept?.sealUrl" class="seal-text-link" @click="openSeal(currentDept)">已上传</a>
+                <b v-else class="muted">未上传</b>
               </span>
             </div>
           </div>
@@ -122,11 +121,23 @@
                 </span>
               </td>
               <td>
-                <span v-if="dept.sealUrl" class="tag blue">已上传</span>
-                <span v-else class="muted">未上传</span>
-                <button class="link-btn" v-perm="'system:dept:update'" @click="openSeal(dept)">
-                  {{ dept.sealUrl ? '查看' : '上传' }}
-                </button>
+                <span class="seal-thbox">
+                  <a
+                    v-if="dept.sealUrl"
+                    class="seal-thumb"
+                    title="查看 / 更换单位印章"
+                    @click="openSeal(dept)"
+                  >
+                    <img v-if="sealThumbUrls[dept.id]" :src="sealThumbUrls[dept.id]" alt="单位印章缩略图" />
+                    <span v-else class="seal-thumb-placeholder">印</span>
+                  </a>
+                  <a
+                    class="seal-text-link"
+                    :class="{ muted: !dept.sealUrl }"
+                    :title="dept.sealUrl ? '查看 / 更换单位印章' : '上传单位印章'"
+                    @click="openSeal(dept)"
+                  >{{ dept.sealUrl ? '查看' : '上传' }}</a>
+                </span>
               </td>
               <td>
                 <span class="op-cell">
@@ -268,8 +279,10 @@
   <div v-if="deptVisible" class="modal-mask">
     <div class="modal" style="width: 580px">
       <div class="modal-head">
-        <span>{{ deptForm.id ? '编辑' : '新增' }}{{ deptForm.deptType === 'ORG' ? '机关' : '部门' }}</span>
-        <span class="x" @click="deptVisible = false">✕</span>
+        <span>
+          {{ deptForm.id ? `编辑${deptForm.deptType === 'ORG' ? '机关' : '部门'} · ${deptForm.name}` : `新增${deptForm.deptType === 'ORG' ? '机关' : '部门'}` }}
+        </span>
+        <span class="x" @click="closeDeptForm">✕</span>
       </div>
       <div class="modal-body">
         <div class="form-grid">
@@ -293,14 +306,76 @@
             <input v-model="deptForm.leader" placeholder="如 债务科 张××" />
           </div>
         </div>
+
+        <div class="dept-seal-section">
+          <label class="um-lb">单位印章</label>
+          <div class="seal-wrap">
+            <div class="seal-pv" :class="{ has: !!deptSealPreviewUrl }">
+              <img v-if="deptSealPreviewUrl" :src="deptSealPreviewUrl" alt="单位印章预览" />
+              <div v-else class="seal-empty">未上传<br />单位印章</div>
+            </div>
+            <div class="seal-side">
+              <div class="seal-st">
+                <template v-if="deptSealFile">
+                  <b>待保存</b>新印章
+                </template>
+                <template v-else-if="deptSealRemoved">
+                  <b class="danger-text">待移除</b>原印章
+                </template>
+                <template v-else-if="deptForm.sealUrl">
+                  <b>已上传</b>单位印章
+                </template>
+                <template v-else>尚未上传单位印章</template>
+              </div>
+              <div class="seal-actions">
+                <button
+                  type="button"
+                  class="btn ghost small"
+                  v-perm="'system:dept:update'"
+                  :disabled="deptSealBusy"
+                  @click="triggerDeptSealPicker"
+                >
+                  {{ deptForm.sealUrl || deptSealFile ? '更换印章' : '上传印章' }}
+                </button>
+                <button
+                  v-if="(deptForm.sealUrl || deptSealFile) && !deptSealRemoved"
+                  type="button"
+                  class="btn ghost small danger-text"
+                  v-perm="'system:dept:update'"
+                  :disabled="deptSealBusy"
+                  @click="stageRemoveDeptSeal"
+                >
+                  移除
+                </button>
+                <button
+                  v-if="deptSealRemoved"
+                  type="button"
+                  class="btn ghost small"
+                  @click="undoRemoveDeptSeal"
+                >
+                  撤销移除
+                </button>
+              </div>
+              <div class="seal-tip">JPG / PNG，正方形白底，≤2MB。选择或移除后随部门信息一并保存。</div>
+              <input
+                ref="deptSealInput"
+                type="file"
+                accept="image/png,image/jpeg"
+                class="seal-file-input"
+                @change="onDeptSealChange"
+              />
+            </div>
+          </div>
+        </div>
+
         <div class="um-note" style="margin: 14px 0 0">
           部门编码用于<b>项目归属匹配</b>，创建后不可修改；新增部门默认数据范围「本部门」。
         </div>
       </div>
       <div class="modal-foot">
-        <button class="btn ghost small" @click="deptVisible = false">取消</button>
-        <button class="btn primary small" :disabled="saving" @click="submitDept">
-          {{ saving ? '保存中…' : '保存' }}
+        <button class="btn ghost small" @click="closeDeptForm">取消</button>
+        <button class="btn primary small" :disabled="saving || deptSealBusy" @click="submitDept">
+          {{ saving || deptSealBusy ? '保存中…' : '保存' }}
         </button>
       </div>
     </div>
@@ -342,15 +417,14 @@
           </div>
           <div class="field">
             <label>数据范围</label>
-            <div class="readonly-box">随所授角色的数据范围生效</div>
+            <select v-model="userForm.dataScope" disabled>
+              <option value="">{{ userForm.id ? '未分配角色' : '授权后按角色数据范围生效' }}</option>
+              <option v-for="item in options('data_scope')" :key="item.code" :value="item.code">{{ item.name }}</option>
+            </select>
           </div>
           <div class="field">
             <label>状态</label>
             <div class="readonly-box">{{ userForm.id ? statusText(userForm.status) : '待授权（建户后待授予角色）' }}</div>
-          </div>
-          <div v-if="userForm.id && !userForm.protectedFlag" class="field region-field">
-            <label>审核区划</label>
-            <RegionMultiSelect v-model="reviewerRegions" />
           </div>
         </div>
       </div>
@@ -364,49 +438,44 @@
   </div>
 
   <div v-if="sealVisible" class="modal-mask">
-    <div class="modal" style="width: 540px">
+    <div class="modal seal-view-modal">
       <div class="modal-head">
-        <span>部门印章 · {{ sealTarget?.name }}</span>
+        <span>单位印章 · {{ sealTarget?.name }}</span>
         <span class="x" @click="closeSeal">✕</span>
       </div>
       <div class="modal-body">
-        <div class="seal-box">
-          <img v-if="sealPreviewUrl" :src="sealPreviewUrl" alt="部门印章" />
-          <div v-else class="seal-empty">尚未上传印章</div>
+        <div v-if="sealTarget?.sealUrl" class="seal-view-main">
+          <div class="seal-pv big has">
+            <img v-if="sealPreviewUrl" :src="sealPreviewUrl" alt="部门印章" />
+            <span v-else class="seal-thumb-placeholder big">印</span>
+          </div>
+          <div class="seal-meta">
+            <div class="seal-dept-name">{{ sealTarget.name }}</div>
+            <div>部门编码：<span class="code">{{ sealTarget.code || '—' }}</span></div>
+            <div>
+              印章状态：
+              <span class="tag green">已上传</span>
+            </div>
+          </div>
         </div>
-        <div class="field">
-          <label>选择印章图片</label>
-          <input
-            ref="sealInput"
-            type="file"
-            accept="image/png,image/jpeg,image/webp"
-            class="seal-input"
-            @change="onSealChange"
-          />
+        <div v-else class="seal-view-empty">
+          「{{ sealTarget?.name }}」尚未上传单位印章。
         </div>
-        <div class="um-note" style="margin-top: 14px">
-          支持 <b>PNG / JPG / WEBP</b>，单文件不超过 3MB。上传后文件保存到服务端<b>文件系统</b>（dept-seal 目录），
-          库中仅记录相对路径；查看印章需经鉴权接口读取，不暴露物理路径。
+
+        <div class="seal-log-section">
+          <div class="seal-log-title">印章变更记录</div>
+          <template v-if="sealLogs.length">
+            <div v-for="log in sealLogs" :key="log.id" class="seal-log-row">
+              {{ formatSealTime(log.createTime) }} · {{ log.operatorName || '系统' }} · {{ sealActionText(log.action) }}
+            </div>
+          </template>
+          <div v-else class="seal-log-empty">暂无变更记录</div>
         </div>
       </div>
       <div class="modal-foot">
         <button class="btn ghost small" @click="closeSeal">关闭</button>
-        <button
-          v-if="sealTarget?.sealUrl"
-          class="btn danger small"
-          v-perm="'system:dept:update'"
-          :disabled="sealUploading"
-          @click="removeSeal"
-        >
-          删除印章
-        </button>
-        <button
-          class="btn primary small"
-          v-perm="'system:dept:update'"
-          :disabled="!sealFile || sealUploading"
-          @click="submitSeal"
-        >
-          {{ sealUploading ? '上传中…' : sealTarget?.sealUrl ? '替换印章' : '上传印章' }}
+        <button class="btn primary small" v-perm="'system:dept:update'" @click="maintainSeal">
+          维护印章
         </button>
       </div>
     </div>
@@ -414,7 +483,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import {
   changeDeptStatus,
@@ -427,6 +496,7 @@ import {
   exportUserCsv,
   fetchDeptOverview,
   fetchDeptSeal,
+  fetchDeptSealLogs,
   fetchDicts,
   fetchUsers,
   resetPassword,
@@ -435,12 +505,6 @@ import {
   updateUser,
   uploadDeptSeal
 } from '@/api/system'
-import RegionMultiSelect from '@/components/RegionMultiSelect.vue'
-import {
-  fetchReviewerRegions,
-  saveReviewerRegions,
-  type ReviewerRegion
-} from '@/api/alloc'
 
 interface OrgNode {
   id: number
@@ -469,7 +533,8 @@ const deptForm = reactive({
   name: '',
   code: '',
   leader: '',
-  deptType: 'DEPT'
+  deptType: 'DEPT',
+  sealUrl: '' as string
 })
 
 const userVisible = ref(false)
@@ -480,18 +545,22 @@ const userForm = reactive({
   deptId: undefined as any,
   phone: '',
   status: 9,
-  protectedFlag: 0
+  protectedFlag: 0,
+  dataScope: ''
 })
-const reviewerRegions = ref<ReviewerRegion[]>([])
-const reviewerRegionsLoaded = ref(false)
 const saving = ref(false)
 
 const sealVisible = ref(false)
 const sealTarget = ref<any>(null)
 const sealPreviewUrl = ref('')
-const sealFile = ref<File | null>(null)
-const sealInput = ref<HTMLInputElement>()
-const sealUploading = ref(false)
+const sealLogs = ref<Array<Record<string, any>>>([])
+const sealThumbUrls = reactive<Record<number, string>>({})
+
+const deptSealInput = ref<HTMLInputElement>()
+const deptSealPreviewUrl = ref('')
+const deptSealFile = ref<File | null>(null)
+const deptSealRemoved = ref(false)
+const deptSealBusy = computed(() => saving.value)
 
 const currentDept = computed(() => depts.value.find((dept) => dept.id === activeOrgId.value))
 const parentName = computed(
@@ -602,6 +671,26 @@ async function loadDepts() {
     const root = depts.value.find((dept) => (dept.parentId || 0) === 0)
     activeOrgId.value = root?.id
   }
+  await loadSealThumbnails()
+}
+
+function revokeSealThumbnails() {
+  Object.values(sealThumbUrls).forEach((url) => URL.revokeObjectURL(url))
+  Object.keys(sealThumbUrls).forEach((key) => delete sealThumbUrls[Number(key)])
+}
+
+async function loadSealThumbnails() {
+  revokeSealThumbnails()
+  await Promise.all(depts.value
+    .filter((dept) => dept.sealUrl)
+    .map(async (dept) => {
+      try {
+        const blob = await fetchDeptSeal(dept.id)
+        sealThumbUrls[dept.id] = URL.createObjectURL(blob)
+      } catch {
+        // 缩略图失败时展示占位，查看弹窗仍会再次尝试拉取原图。
+      }
+    }))
 }
 
 async function loadUsers() {
@@ -694,6 +783,8 @@ function openOrg(mode: 'same' | 'child') {
   deptForm.code = ''
   deptForm.leader = ''
   deptForm.parentId = mode === 'same' ? current.parentId : current.id
+  deptForm.sealUrl = ''
+  resetDeptSealState()
   deptVisible.value = true
 }
 
@@ -704,10 +795,12 @@ function openDeptCreate() {
   deptForm.code = ''
   deptForm.leader = ''
   deptForm.parentId = activeOrgId.value || 0
+  deptForm.sealUrl = ''
+  resetDeptSealState()
   deptVisible.value = true
 }
 
-function openDeptForm(dept: any) {
+async function openDeptForm(dept: any) {
   if (!dept) {
     return
   }
@@ -717,7 +810,22 @@ function openDeptForm(dept: any) {
   deptForm.code = dept.code
   deptForm.leader = dept.leader || ''
   deptForm.parentId = dept.parentId
+  deptForm.sealUrl = dept.sealUrl || ''
+  resetDeptSealState()
   deptVisible.value = true
+  if (deptForm.sealUrl) {
+    try {
+      const blob = await fetchDeptSeal(dept.id)
+      deptSealPreviewUrl.value = URL.createObjectURL(blob)
+    } catch {
+      // 鉴权失败或文件缺失时保持空态，错误提示由请求拦截器统一给出。
+    }
+  }
+}
+
+function closeDeptForm() {
+  deptVisible.value = false
+  resetDeptSealState()
 }
 
 async function submitDept() {
@@ -738,13 +846,24 @@ async function submitDept() {
       leader: deptForm.leader.trim(),
       deptType: deptForm.deptType
     }
-    if (deptForm.id) {
-      await updateDept(deptForm.id, payload)
+    let deptId = deptForm.id
+    if (deptId) {
+      await updateDept(deptId, payload)
     } else {
-      await createDept(payload)
+      deptId = (await createDept(payload)) as unknown as number
+      deptForm.id = deptId
     }
+
+    if (deptSealFile.value) {
+      await uploadDeptSeal(deptId, deptSealFile.value)
+      deptForm.sealUrl = 'pending-upload'
+    } else if (deptSealRemoved.value && deptForm.sealUrl) {
+      await deleteDeptSeal(deptId)
+      deptForm.sealUrl = ''
+    }
+
     ElMessage.success('保存成功')
-    deptVisible.value = false
+    closeDeptForm()
     await refreshAll()
   } finally {
     saving.value = false
@@ -788,17 +907,8 @@ async function openUserForm(row?: any) {
   userForm.phone = row?.phone || ''
   userForm.status = row?.status ?? 9
   userForm.protectedFlag = Number(row?.protectedFlag || 0)
-  reviewerRegions.value = []
-  reviewerRegionsLoaded.value = false
+  userForm.dataScope = row?.dataScope || ''
   userVisible.value = true
-  if (userForm.id && !userForm.protectedFlag) {
-    try {
-      reviewerRegions.value = await fetchReviewerRegions(userForm.id)
-      reviewerRegionsLoaded.value = true
-    } catch {
-      reviewerRegionsLoaded.value = false
-    }
-  }
 }
 
 async function submitUser() {
@@ -814,15 +924,6 @@ async function submitUser() {
         deptId: userForm.deptId,
         phone: userForm.phone.trim()
       })
-      if (!userForm.protectedFlag && reviewerRegionsLoaded.value) {
-        await saveReviewerRegions(
-          userForm.id,
-          reviewerRegions.value.map(({ regionCode, reviewerTier }) => ({
-            regionCode,
-            reviewerTier
-          }))
-        )
-      }
       ElMessage.success('账号资料已更新')
     } else {
       await createUser({
@@ -930,104 +1031,141 @@ function revokeSealPreview() {
   }
 }
 
-async function openSeal(dept: any) {
-  if (!dept) {
-    return
-  }
-  sealTarget.value = dept
-  sealFile.value = null
-  revokeSealPreview()
-  sealVisible.value = true
-  await nextTick()
-  if (sealInput.value) {
-    sealInput.value.value = ''
-  }
-  if (dept.sealUrl) {
-    try {
-      const blob = await fetchDeptSeal(dept.id)
-      sealPreviewUrl.value = URL.createObjectURL(blob)
-    } catch {
-      // 鉴权失败或文件缺失时保持空态，错误提示由请求拦截器统一给出
-    }
+function revokeDeptSealPreview() {
+  if (deptSealPreviewUrl.value) {
+    URL.revokeObjectURL(deptSealPreviewUrl.value)
+    deptSealPreviewUrl.value = ''
   }
 }
 
-function closeSeal() {
-  sealVisible.value = false
-  sealFile.value = null
-  revokeSealPreview()
+function resetDeptSealState() {
+  deptSealFile.value = null
+  deptSealRemoved.value = false
+  if (deptSealInput.value) {
+    deptSealInput.value.value = ''
+  }
+  revokeDeptSealPreview()
 }
 
-function onSealChange(event: Event) {
+function triggerDeptSealPicker() {
+  deptSealInput.value?.click()
+}
+
+function onDeptSealChange(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   if (!file) {
     return
   }
-  if (!/\.(png|jpe?g|webp)$/i.test(file.name)) {
-    ElMessage.warning('仅支持 PNG / JPG / WEBP 图片')
+  const validType = file.type === 'image/png' || file.type === 'image/jpeg'
+    || /\.(png|jpe?g)$/i.test(file.name)
+  if (!validType) {
+    ElMessage.warning('印章图片仅支持 JPG / PNG 格式')
     input.value = ''
     return
   }
-  if (file.size > 3 * 1024 * 1024) {
-    ElMessage.warning('印章图片不能超过 3MB')
+  if (file.size > 2 * 1024 * 1024) {
+    ElMessage.warning('印章图片不能超过 2MB')
     input.value = ''
     return
   }
-  sealFile.value = file
-  revokeSealPreview()
-  sealPreviewUrl.value = URL.createObjectURL(file)
+  revokeDeptSealPreview()
+  deptSealFile.value = file
+  deptSealRemoved.value = false
+  deptSealPreviewUrl.value = URL.createObjectURL(file)
 }
 
-async function submitSeal() {
-  if (!sealTarget.value || !sealFile.value) {
-    return
-  }
-  sealUploading.value = true
+async function loadDeptFormSealPreview(deptId: number) {
+  revokeDeptSealPreview()
   try {
-    const deptId = sealTarget.value.id
-    await uploadDeptSeal(deptId, sealFile.value)
-    ElMessage.success(`已上传「${sealTarget.value.name}」印章，文件已保存至文件系统`)
-    sealFile.value = null
-    if (sealInput.value) {
-      sealInput.value.value = ''
-    }
-    await loadDepts()
-    const fresh = depts.value.find((dept) => dept.id === deptId)
-    if (fresh) {
-      sealTarget.value = fresh
-      await openSeal(fresh)
-    }
-  } finally {
-    sealUploading.value = false
+    const blob = await fetchDeptSeal(deptId)
+    deptSealPreviewUrl.value = URL.createObjectURL(blob)
+  } catch {
+    // 预览失败时保留状态文案，不阻断部门信息编辑。
   }
 }
 
-async function removeSeal() {
-  if (!sealTarget.value) {
+async function stageRemoveDeptSeal() {
+  if (deptSealFile.value) {
+    deptSealFile.value = null
+    if (deptSealInput.value) {
+      deptSealInput.value.value = ''
+    }
+    revokeDeptSealPreview()
+    if (deptForm.id && deptForm.sealUrl) {
+      await loadDeptFormSealPreview(deptForm.id)
+    }
     return
   }
-  const deptId = sealTarget.value.id
-  await ElMessageBox.confirm(
-    `删除后「${sealTarget.value.name}」的印章文件将从文件系统移除且不可恢复。确定删除吗？`,
-    '确认删除印章？',
-    { type: 'warning', confirmButtonText: '确认删除', cancelButtonText: '取消' }
-  )
-  await deleteDeptSeal(deptId)
-  ElMessage.success('印章已删除')
-  sealFile.value = null
-  if (sealInput.value) {
-    sealInput.value.value = ''
+  if (deptForm.sealUrl) {
+    deptSealRemoved.value = true
+    revokeDeptSealPreview()
   }
-  await loadDepts()
-  sealTarget.value = depts.value.find((dept) => dept.id === deptId) || sealTarget.value
+}
+
+async function undoRemoveDeptSeal() {
+  deptSealRemoved.value = false
+  if (deptForm.id && deptForm.sealUrl) {
+    await loadDeptFormSealPreview(deptForm.id)
+  }
+}
+
+async function openSeal(dept: any) {
+  if (!dept?.id) {
+    return
+  }
+  const fresh = depts.value.find((item) => item.id === dept.id) || dept
+  sealTarget.value = fresh
+  sealLogs.value = []
+  revokeSealPreview()
+  sealVisible.value = true
+  const [sealResult, logsResult] = await Promise.allSettled([
+    fresh.sealUrl ? fetchDeptSeal(fresh.id) : Promise.reject(new Error('no-seal')),
+    fetchDeptSealLogs(fresh.id)
+  ])
+  if (sealResult.status === 'fulfilled') {
+    sealPreviewUrl.value = URL.createObjectURL(sealResult.value)
+  }
+  if (logsResult.status === 'fulfilled') {
+    sealLogs.value = logsResult.value || []
+  }
+}
+
+function closeSeal() {
+  sealVisible.value = false
+  sealLogs.value = []
   revokeSealPreview()
 }
 
-onUnmounted(revokeSealPreview)
+function maintainSeal() {
+  const target = sealTarget.value
+  closeSeal()
+  if (target) {
+    void openDeptForm(target)
+  }
+}
+
+function sealActionText(action: string) {
+  const hit = options('dept_seal_action').find((item) => item.code === action)
+  return hit?.name || { UPLOAD: '上传', REPLACE: '更换', REMOVE: '移除' }[action] || action
+}
+
+function formatSealTime(value?: string) {
+  if (!value) {
+    return '—'
+  }
+  const text = value.replace('T', ' ')
+  return text.length >= 16 ? text.slice(5, 16) : text
+}
+
+onUnmounted(() => {
+  revokeSealPreview()
+  revokeDeptSealPreview()
+  revokeSealThumbnails()
+})
 
 onMounted(async () => {
-  dicts.value = (await fetchDicts(['user_status', 'data_scope'])) || {}
+  dicts.value = (await fetchDicts(['user_status', 'data_scope', 'dept_seal_action'])) || {}
   await loadDepts()
   if (currentDept.value?.deptType !== 'ORG') {
     await loadUsers()
@@ -1357,10 +1495,6 @@ onMounted(async () => {
   margin-left: 2px;
 }
 
-.region-field {
-  grid-column: 1 / -1;
-}
-
 .readonly-box {
   height: 34px;
   line-height: 34px;
@@ -1421,30 +1555,204 @@ onMounted(async () => {
   text-decoration: underline;
 }
 
-.seal-box {
-  height: 190px;
-  border: 1px dashed #d8dfe8;
+.dept-seal-section {
+  margin-top: 16px;
+}
+
+.um-lb {
+  display: block;
+  margin-bottom: 8px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #374151;
+}
+
+.seal-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+}
+
+.seal-pv {
+  width: 104px;
+  height: 104px;
   border-radius: 10px;
-  background: #fafbfd;
+  border: 1px dashed #c9d8e8;
+  background: #fafcfe;
   display: flex;
   align-items: center;
   justify-content: center;
+  flex: none;
   overflow: hidden;
 }
 
-.seal-box img {
-  max-width: 100%;
-  max-height: 180px;
+.seal-pv.has {
+  border-style: solid;
+  border-color: #e3edf8;
+  background: #fff;
+}
+
+.seal-pv.big {
+  width: 156px;
+  height: 156px;
+}
+
+.seal-pv img {
+  width: 94px;
+  height: 94px;
   object-fit: contain;
 }
 
+.seal-pv.big img {
+  width: 146px;
+  height: 146px;
+}
+
 .seal-empty {
+  padding: 0 8px;
   color: #9ca3af;
+  font-size: 11.5px;
+  line-height: 1.7;
+  text-align: center;
+}
+
+.seal-side {
+  flex: 1;
+  min-width: 0;
+  padding-top: 2px;
+}
+
+.seal-st {
+  margin-bottom: 8px;
+  color: #4b5563;
   font-size: 12.5px;
 }
 
-.seal-input {
+.seal-st b {
+  color: #1b7fb8;
+  font-weight: 500;
+}
+
+.seal-actions {
+  display: flex;
+  gap: 8px;
+}
+
+.seal-tip {
+  margin-top: 8px;
+  color: #9ca3af;
+  font-size: 11px;
+  line-height: 1.65;
+}
+
+.seal-file-input {
+  display: none;
+}
+
+.seal-thbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.seal-thumb {
+  display: block;
+  width: 24px;
+  height: 24px;
+  line-height: 0;
+  cursor: pointer;
+}
+
+.seal-thumb img {
+  width: 24px;
+  height: 24px;
+  object-fit: contain;
+}
+
+.seal-thumb-placeholder {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  border: 1px solid #f0d3cf;
+  border-radius: 50%;
+  color: #c8342b;
+  font-size: 11px;
+}
+
+.seal-thumb-placeholder.big {
+  width: 84px;
+  height: 84px;
+  font-size: 28px;
+  border-width: 2px;
+}
+
+.seal-text-link {
+  color: #1b7fb8;
+  font-size: 11.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.seal-text-link:hover {
+  text-decoration: underline;
+}
+
+.seal-text-link.muted {
+  color: #6b7280;
+}
+
+.seal-view-modal {
+  width: 660px;
+}
+
+.seal-view-main {
+  display: flex;
+  gap: 20px;
+  align-items: center;
+}
+
+.seal-meta {
+  color: #4b5563;
   font-size: 12.5px;
+  line-height: 2.1;
+}
+
+.seal-dept-name {
+  margin-bottom: 2px;
+  color: #1f2937;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.seal-meta .code {
+  font-family: Consolas, monospace;
+}
+
+.seal-view-empty {
+  color: #6b7280;
+  font-size: 12.5px;
+  line-height: 2;
+}
+
+.seal-log-section {
+  margin-top: 14px;
+  padding-top: 10px;
+  border-top: 1px dashed #edf1f6;
+}
+
+.seal-log-title {
+  margin-bottom: 6px;
+  color: #9ca3af;
+  font-size: 11.5px;
+}
+
+.seal-log-row,
+.seal-log-empty {
+  color: #6b7280;
+  font-size: 11.5px;
+  line-height: 1.9;
 }
 </style>
 

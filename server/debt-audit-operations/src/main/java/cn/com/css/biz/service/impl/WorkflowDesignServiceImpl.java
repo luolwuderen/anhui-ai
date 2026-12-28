@@ -202,6 +202,15 @@ public class WorkflowDesignServiceImpl implements WorkflowDesignService {
         BizWorkflow workflow = require(workflowId);
         List<WorkflowStep> steps = readSteps(workflowId);
         WorkflowDefinition definition = readDefinition(workflow);
+        if (BizWorkflow.ENGINE_DIFY.equalsIgnoreCase(workflow.getEngineType())) {
+            // DIFY 流程的节点定义、校验和发布均以 Dify 画布为准；本地仅维护绑定与启用状态。
+            int next = Math.max(value(workflow.getVersionNo()), maxVersion(workflowId)) + 1;
+            Snapshot snapshot = new Snapshot(workflow.getName(), workflow.getDescription(),
+                    workflow.getFailStrategy(), mode(workflow), definition, steps);
+            recordVersion(workflowId, next, writeJson(snapshot), operator(), "发布 Dify 绑定流程");
+            markPublished(workflow, next);
+            return toVO(workflow, steps);
+        }
         if (BizWorkflow.MODE_STEP.equals(mode(workflow))) {
             if (steps.isEmpty()) {
                 throw new BizException("步骤编排为空，无法发布");

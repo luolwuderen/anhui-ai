@@ -20,7 +20,7 @@ public class ExecProjectVO {
     private String fundField;
     private BigDecimal applyAmount;
     private BigDecimal totalInvest;
-    private Integer maturity;
+    private Integer materialCompleteness;
     private String projectStatus;
     private Integer progress;
     private String reviewStatus;

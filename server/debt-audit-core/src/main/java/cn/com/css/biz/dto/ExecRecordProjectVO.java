@@ -12,7 +12,7 @@ public class ExecRecordProjectVO {
     private String projectCode;
     private String projectName;
     private String projectType;
-    private Integer maturity;
+    private Integer materialCompleteness;
     private String status;
     private String reviewStatus;
 }

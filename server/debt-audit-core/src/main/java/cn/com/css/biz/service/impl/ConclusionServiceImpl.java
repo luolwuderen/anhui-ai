@@ -33,6 +33,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * {@link ConclusionService} 的默认实现。
@@ -108,6 +110,7 @@ public class ConclusionServiceImpl implements ConclusionService {
         validateProjectRules(config);
         validateRiskRules(config);
         if (config.getElems() != null) {
+            reconcileItemElems(config.getElems());
             for (ConclusionElemVO elemVO : config.getElems()) {
                 saveElem(elemVO);
             }
@@ -216,6 +219,27 @@ public class ConclusionServiceImpl implements ConclusionService {
     // ============================================================
     // 内部方法
     // ============================================================
+    private void reconcileItemElems(List<ConclusionElemVO> payloadElems) {
+        List<BizRuleConclusionElem> existingItemElems = elemMapper.selectList(
+                new LambdaQueryWrapper<BizRuleConclusionElem>()
+                        .eq(BizRuleConclusionElem::getScope, SCOPE_ITEM));
+        Set<String> retainedCodes = payloadElems.stream()
+                .filter(elem -> SCOPE_ITEM.equals(elem.getScope()))
+                .map(ConclusionElemVO::getCode)
+                .filter(ConclusionServiceImpl::hasText)
+                .collect(Collectors.toSet());
+        List<Long> removedIds = existingItemElems.stream()
+                .filter(elem -> !retainedCodes.contains(elem.getCode()))
+                .map(BizRuleConclusionElem::getId)
+                .toList();
+        if (removedIds.isEmpty()) {
+            return;
+        }
+        itemMapper.delete(new LambdaQueryWrapper<BizRuleConclusionItem>()
+                .in(BizRuleConclusionItem::getElemId, removedIds));
+        elemMapper.deleteBatchIds(removedIds);
+    }
+
     private void saveElem(ConclusionElemVO elemVO) {
         BizRuleConclusionElem elem = elemVO.getId() == null ? null : elemMapper.selectById(elemVO.getId());
         if (elem == null) {

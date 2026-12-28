@@ -8,6 +8,25 @@ export function fetchRuleOptions() {
   return request.get('/rule/options') as Promise<any[]>
 }
 
+export function fetchRuleCategories() {
+  return request.get('/rule/categories') as Promise<any[]>
+}
+
+export function createRuleCategory(data: { parentId?: number | null; name: string }) {
+  return request.post('/rule/categories', data) as Promise<any>
+}
+
+export function updateRuleCategory(
+  id: number,
+  data: { parentId?: number | null; name: string }
+) {
+  return request.put(`/rule/categories/${id}`, data) as Promise<any>
+}
+
+export function deleteRuleCategory(id: number) {
+  return request.delete(`/rule/categories/${id}`) as Promise<any>
+}
+
 export function fetchRuleDetail(id: number) {
   return request.get(`/rule/${id}`) as Promise<any>
 }

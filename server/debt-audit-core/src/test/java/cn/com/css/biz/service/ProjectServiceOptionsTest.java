@@ -84,7 +84,7 @@ class ProjectServiceOptionsTest {
 
     private ProjectService service() {
         return new ProjectServiceImpl(projectMapper, candidateMapper, archiveMapper, approvalMapper, incomeMapper,
-                declareMapper, recordMapper, fileMapper, taskProjectMapper, excelParser, regionService);
+                declareMapper, recordMapper, fileMapper, taskProjectMapper, excelParser, regionService, null);
     }
 
     private BizProject project(String region, String unit, String batch, String projectType, String fundField) {

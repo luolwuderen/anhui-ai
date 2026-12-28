@@ -25,6 +25,11 @@ public interface TaskRunService {
     Long executeScheduled(Long taskId);
 
     /**
+     * 事件触发的增量轮次：仅执行指定且仍在任务清单内的项目，任务项目总数仍按完整清单维护。
+     */
+    Long executeProjectsScheduled(Long taskId, List<Long> projectIds);
+
+    /**
      * 终止本轮执行：已完成结果保留，未完成项目回到待执行。
      */
     void stop(Long runId);

@@ -21,6 +21,7 @@ class TenantLineHandlerTest {
     @DisplayName("业务表参与租户过滤")
     void shouldFilterBusinessTables() {
         assertThat(handler.ignoreTable("biz_project")).isFalse();
+        assertThat(handler.ignoreTable("biz_rule_category")).isFalse();
         assertThat(handler.ignoreTable("`biz_task_run`")).isFalse();
         assertThat(handler.ignoreTable("sys_param")).isFalse();
     }

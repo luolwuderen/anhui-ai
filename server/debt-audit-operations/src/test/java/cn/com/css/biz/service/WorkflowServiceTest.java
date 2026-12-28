@@ -325,6 +325,30 @@ class WorkflowServiceTest {
     }
 
     @Test
+    @DisplayName("DIFY 引擎：本地运行与调试入口统一拦截，不执行旧 DSL")
+    void difyWorkflowRejectsAllLocalExecutionEntries() {
+        BizWorkflow workflow = workflow(9L);
+        workflow.setEngineType(BizWorkflow.ENGINE_DIFY);
+        when(workflowMapper.selectById(9L)).thenReturn(workflow);
+
+        WorkflowRunRequest runRequest = new WorkflowRunRequest();
+        assertThatThrownBy(() -> service.run(9L, runRequest))
+                .isInstanceOf(BizException.class).hasMessageContaining("Dify 设计与执行");
+        assertThatThrownBy(() -> service.submitRun(9L, runRequest))
+                .isInstanceOf(BizException.class).hasMessageContaining("Dify 设计与执行");
+        assertThatThrownBy(() -> service.submitRun(9L, Map.of(), "MANUAL", null, null))
+                .isInstanceOf(BizException.class).hasMessageContaining("Dify 设计与执行");
+        assertThatThrownBy(() -> service.debugRun(9L, new WorkflowDebugRunRequest()))
+                .isInstanceOf(BizException.class).hasMessageContaining("Dify 设计与执行");
+        assertThatThrownBy(() -> service.debugResume(9L, new WorkflowDebugResumeRequest()))
+                .isInstanceOf(BizException.class).hasMessageContaining("Dify 设计与执行");
+        assertThatThrownBy(() -> service.debugNode(9L, new WorkflowDebugNodeRequest()))
+                .isInstanceOf(BizException.class).hasMessageContaining("Dify 设计与执行");
+
+        org.mockito.Mockito.verifyNoInteractions(executor, runRunner, runMapper);
+    }
+
+    @Test
     @DisplayName("异步试运行：后台执行完成后回写终态、追踪与耗时")
     void submitRunWritesBackResult() {
         when(workflowMapper.selectById(5L)).thenReturn(workflow(5L));

@@ -6,6 +6,7 @@ import cn.com.css.biz.dto.DifyRunRequest;
 import cn.com.css.biz.dto.DifyRunVO;
 
 import java.util.List;
+import java.util.Map;
 
 /**
  * Dify 工作流编排接入：配置下发、连通性探测、试运行与运行记录。
@@ -21,6 +22,12 @@ public interface DifyWorkflowService {
 
     /** 阻塞模式试运行，运行记录落 biz_workflow_dify_run。 */
     DifyRunVO run(DifyRunRequest request);
+
+    /**
+     * 任务/事件桥接异步提交：先落 RUNNING 记录并返回 Dify 运行记录 ID，
+     * 执行结束后发布工作流终态事件给任务回写监听器。
+     */
+    Long submitTaskRun(Long workflowId, Map<String, Object> inputs, String bizType, Long bizId);
 
     /** 运行记录列表：workflowId 为空时返回最近的记录。 */
     List<DifyRunVO> runs(Long workflowId, Integer limit);
