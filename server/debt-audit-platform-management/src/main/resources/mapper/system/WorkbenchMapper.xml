@@ -17,7 +17,8 @@
 
     <select id="countEnabledRoles">select count(*) from sys_role where status = 1</select>
 
-    <select id="countPasswordExpired">select count(*) from sys_user_security s join sys_user u on u.id = s.user_id where u.status = 1 and s.password_update_time is not null and s.password_update_time &lt; date_sub(now(), interval #{days} day)</select>
+    <!-- 达梦不支持 date_sub(now(), interval n day)，使用 dateadd(day, -n, now()) -->
+    <select id="countPasswordExpired"><choose><when test="_databaseId == 'dm'">select count(*) from sys_user_security s join sys_user u on u.id = s.user_id where u.status = 1 and s.password_update_time is not null and s.password_update_time &lt; dateadd(day, 0 - #{days}, now())</when><otherwise>select count(*) from sys_user_security s join sys_user u on u.id = s.user_id where u.status = 1 and s.password_update_time is not null and s.password_update_time &lt; date_sub(now(), interval #{days} day)</otherwise></choose></select>
 
     <select id="countLockedUsers">select count(*) from sys_user_security where lock_until is not null and lock_until &gt; now()</select>
 

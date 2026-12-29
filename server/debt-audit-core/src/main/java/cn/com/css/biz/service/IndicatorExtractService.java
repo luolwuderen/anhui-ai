@@ -82,6 +82,12 @@ public interface IndicatorExtractService {
     Result extractTrialOne(BizIndicator indicator, String contextText, Long projectId);
 
     /**
+     * 试提取专用（支持覆盖提取提示词）：promptExtract 非空时作为本次提取词，
+     * 为空时回退使用指标已保存的 AI 指标提取提示词。
+     */
+    Result extractTrialOne(BizIndicator indicator, String contextText, Long projectId, String promptExtract);
+
+    /**
      * 多指标合并提取（T05-08）：同一份材料上下文一次模型调用返回全部指标结果，降低 token 与并发消耗。
      * 模型异常时逐指标降级本地兜底，保证调用方（执行链路）不中断。
      */

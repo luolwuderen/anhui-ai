@@ -58,6 +58,14 @@ public interface IndicatorService {
 
     /**
      * 上传本地材料并立即试提取：文件只在请求内解析，不写入材料库或正式指标值。
+     * promptExtract 为空时回退使用指标已保存的 AI 指标提取提示词。
      */
-    IndicatorTestResultVO testUpload(Long id, MultipartFile file);
+    IndicatorTestResultVO testUpload(Long id, MultipartFile file, String promptExtract);
+
+    /**
+     * 兼容旧调用入口：不传提取提示词时使用指标已保存的配置。
+     */
+    default IndicatorTestResultVO testUpload(Long id, MultipartFile file) {
+        return testUpload(id, file, null);
+    }
 }

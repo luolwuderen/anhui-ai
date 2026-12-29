@@ -36,7 +36,8 @@ vi.mock('@/api/auth', () => ({
   ssoOAuth2Callback: mocks.ssoOAuth2Callback,
   changePassword: mocks.changePassword
 }))
-const REMEMBER_KEY = 'login:username'
+const REMEMBER_ACCOUNTS_KEY = 'login:accounts'
+const LEGACY_REMEMBER_KEY = 'login:username'
 const LOGIN_DATA = {
   token: 'token-1',
   user: { id: 1, username: 'admin', realName: '系统管理员' },
@@ -51,7 +52,12 @@ async function mountLogin(): Promise<VueWrapper> {
   return wrapper
 }
 
-async function submit(wrapper: VueWrapper) {
+async function submit(wrapper: VueWrapper, keepAccountEmpty = false) {
+  // 大多数用例默认填好账号，单独测账号为空时通过参数跳过
+  const accountInput = wrapper.find('input[placeholder="请输入账号"]')
+  if (!keepAccountEmpty && accountInput.exists() && !(accountInput.element as HTMLInputElement).value) {
+    await accountInput.setValue('admin')
+  }
   const input = captchaInput(wrapper)
   if (input.exists()) {
     await input.setValue('ABCD')
@@ -110,12 +116,17 @@ describe('登录页', () => {
     expect(text).not.toContain('操作说明')
   })
 
-  it('账号下拉使用真实演示账号并默认选中 admin', async () => {
+  it('账号默认不写死演示账号，支持手动输入，未记住账号时下拉提示为空', async () => {
     const wrapper = await mountLogin()
+    const input = wrapper.find('input[placeholder="请输入账号"]')
 
-    const options = wrapper.findAll('select option').map((item) => item.text())
-    expect(options).toEqual(['admin', 'secadmin', 'auditadmin', 'bizuser'])
-    expect((wrapper.find('select').element as HTMLSelectElement).value).toBe('admin')
+    expect((input.element as HTMLInputElement).value).toBe('')
+    await input.setValue('lichenxia')
+    expect((input.element as HTMLInputElement).value).toBe('lichenxia')
+
+    await wrapper.find('.lg-account-toggle').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('.lg-account-menu').text()).toContain('暂无记住的账号')
   })
 
   it('加载服务端图形验证码，点击图片可刷新', async () => {
@@ -131,6 +142,7 @@ describe('登录页', () => {
 
   it('验证码为空时提示且不发起登录', async () => {
     const wrapper = await mountLogin()
+    await wrapper.find('input[placeholder="请输入账号"]').setValue('admin')
 
     await wrapper.find('.lg-btn').trigger('click')
     await flushPromises()
@@ -139,8 +151,18 @@ describe('登录页', () => {
     expect(mocks.login).not.toHaveBeenCalled()
   })
 
+  it('账号为空时提示且不发起登录', async () => {
+    const wrapper = await mountLogin()
+
+    await submit(wrapper, true)
+
+    expect(wrapper.find('.lg-err').text()).toContain('请输入账号')
+    expect(mocks.login).not.toHaveBeenCalled()
+  })
+
   it('密码为空时提示且不发起登录', async () => {
     const wrapper = await mountLogin()
+    await wrapper.find('input[placeholder="请输入账号"]').setValue('admin')
     await wrapper.find('input[placeholder="请输入密码"]').setValue('')
 
     await submit(wrapper)
@@ -151,32 +173,49 @@ describe('登录页', () => {
 
   it('登录成功后携带验证码参数、加载菜单、跳转首页并记住账号', async () => {
     const wrapper = await mountLogin()
-    await wrapper.find('select').setValue('secadmin')
+    await wrapper.find('input[placeholder="请输入账号"]').setValue('secadmin')
 
     await submit(wrapper)
 
     expect(mocks.login).toHaveBeenCalledWith('secadmin', 'Admin@123', 'captcha-key', 'ABCD')
     expect(mocks.loadMenus).toHaveBeenCalledTimes(1)
     expect(mocks.replace).toHaveBeenCalledWith('/home')
-    expect(localStorage.getItem(REMEMBER_KEY)).toBe('secadmin')
+    expect(JSON.parse(localStorage.getItem(REMEMBER_ACCOUNTS_KEY) || '[]')).toEqual(['secadmin'])
   })
 
   it('取消“记住账号”后不写入本地缓存', async () => {
     const wrapper = await mountLogin()
+    await wrapper.find('input[placeholder="请输入账号"]').setValue('admin')
     await wrapper.find('.lg-foot input[type="checkbox"]').setValue(false)
 
     await submit(wrapper)
 
     expect(mocks.replace).toHaveBeenCalledWith('/home')
-    expect(localStorage.getItem(REMEMBER_KEY)).toBeNull()
+    expect(localStorage.getItem(REMEMBER_ACCOUNTS_KEY)).toBeNull()
+    expect(localStorage.getItem(LEGACY_REMEMBER_KEY)).toBeNull()
   })
 
-  it('挂载时回填上次记住的账号', async () => {
-    localStorage.setItem(REMEMBER_KEY, 'auditadmin')
+  it('挂载时从本地缓存回填账号并可从下拉选择历史账号', async () => {
+    localStorage.setItem(REMEMBER_ACCOUNTS_KEY, JSON.stringify(['auditadmin', 'secadmin']))
 
     const wrapper = await mountLogin()
 
-    expect((wrapper.find('select').element as HTMLSelectElement).value).toBe('auditadmin')
+    expect((wrapper.find('input[placeholder="请输入账号"]').element as HTMLInputElement).value).toBe('auditadmin')
+    await wrapper.find('.lg-account-toggle').trigger('click')
+    await flushPromises()
+    const options = wrapper.findAll('.lg-account-menu li').map((item) => item.text())
+    expect(options).toEqual(['auditadmin', 'secadmin'])
+    await wrapper.findAll('.lg-account-menu li')[1].trigger('click')
+    await flushPromises()
+    expect((wrapper.find('input[placeholder="请输入账号"]').element as HTMLInputElement).value).toBe('secadmin')
+  })
+
+  it('兼容旧版本单账号本地缓存', async () => {
+    localStorage.setItem(LEGACY_REMEMBER_KEY, 'secadmin')
+
+    const wrapper = await mountLogin()
+
+    expect((wrapper.find('input[placeholder="请输入账号"]').element as HTMLInputElement).value).toBe('secadmin')
   })
 
   it('登录失败时在卡片内展示后端错误信息并刷新验证码', async () => {

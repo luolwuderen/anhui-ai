@@ -9,13 +9,9 @@ const mocks = vi.hoisted(() => ({
   updateIndicatorStatus: vi.fn(),
   moveIndicator: vi.fn(),
   deleteIndicator: vi.fn(),
-  downloadIndicatorTemplate: vi.fn(),
-  previewIndicatorImport: vi.fn(),
-  confirmIndicatorImport: vi.fn(),
   testIndicator: vi.fn(),
   testIndicatorFile: vi.fn(),
-  fetchEvaluationReport: vi.fn(),
-  runEvaluation: vi.fn(),
+  polishIndicatorPrompt: vi.fn(),
   fetchDicts: vi.fn(),
   toast: vi.fn()
 }))
@@ -28,13 +24,9 @@ vi.mock('@/api/indicator', () => ({
   updateIndicatorStatus: mocks.updateIndicatorStatus,
   moveIndicator: mocks.moveIndicator,
   deleteIndicator: mocks.deleteIndicator,
-  downloadIndicatorTemplate: mocks.downloadIndicatorTemplate,
-  previewIndicatorImport: mocks.previewIndicatorImport,
-  confirmIndicatorImport: mocks.confirmIndicatorImport,
   testIndicator: mocks.testIndicator,
   testIndicatorFile: mocks.testIndicatorFile,
-  fetchEvaluationReport: mocks.fetchEvaluationReport,
-  runEvaluation: mocks.runEvaluation
+  polishIndicatorPrompt: mocks.polishIndicatorPrompt
 }))
 vi.mock('@/api/system', () => ({ fetchDicts: mocks.fetchDicts }))
 vi.mock('@/utils/feedback', () => ({ toast: mocks.toast }))
@@ -141,52 +133,7 @@ beforeEach(() => {
     message: '本地上传材料已解析 18 字；试提取不写入正式指标值',
     elapsedMs: 210
   })
-  mocks.fetchEvaluationReport.mockResolvedValue({
-    batchNo: 'EVAL-20261201',
-    indicatorCount: 2,
-    accuracy: 0.925,
-    missRate: 0.075,
-    records: [
-      {
-        id: 1,
-        indicatorCode: 'IMPL-A04',
-        indicatorName: '项目总投资',
-        sampleTotal: 20,
-        hitCount: 19,
-        missCount: 1,
-        accuracy: 0.95,
-        missRate: 0.05
-      },
-      {
-        id: 2,
-        indicatorCode: 'FIN-B10',
-        indicatorName: '本息覆盖倍数',
-        sampleTotal: 20,
-        hitCount: 18,
-        missCount: 2,
-        accuracy: 0.9,
-        missRate: 0.1
-      }
-    ]
-  })
-  mocks.downloadIndicatorTemplate.mockResolvedValue(new Blob(['template'], {
-    type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
-  }))
-  Object.defineProperty(globalThis.URL, 'createObjectURL', {
-    writable: true,
-    value: vi.fn(() => 'blob:indicator-template')
-  })
-  Object.defineProperty(globalThis.URL, 'revokeObjectURL', {
-    writable: true,
-    value: vi.fn()
-  })
-  mocks.runEvaluation.mockResolvedValue({
-    batchNo: 'EVAL-20261202',
-    indicatorCount: 2,
-    accuracy: 0.94,
-    missRate: 0.06,
-    records: []
-  })
+  mocks.polishIndicatorPrompt.mockResolvedValue('请提取实施方案中项目名称为建设项目的全称，并注明材料出处。')
 })
 
 const mountPage = () => mount(IndicatorPage, { global: { directives: { perm: () => undefined } } })
@@ -200,7 +147,7 @@ function findButton(wrapper: any, text: string) {
 }
 
 describe('指标库维护页', () => {
-  it('渲染分类树、统计并默认选中首个指标', async () => {
+  it('渲染分类树、状态筛选并默认选中首个指标', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
@@ -210,15 +157,126 @@ describe('指标库维护页', () => {
     expect(wrapper.find('.indicator-tree-list').exists()).toBe(true)
     expect(wrapper.find('.tree-root-node').exists()).toBe(false)
     expect(wrapper.find('.rule-batch-entry').exists()).toBe(false)
+    expect(wrapper.findAll('.cat-del')).toHaveLength(0)
     expect(wrapper.findAll('.tree-resizer')).toHaveLength(1)
     expect(wrapper.find('select').text()).toContain('全部分类')
-    expect(wrapper.text()).toContain('共 3 个末级指标')
-    expect(wrapper.text()).toContain('启用 1')
-    expect(wrapper.text()).toContain('停用 1')
-    expect(wrapper.text()).toContain('草稿 1')
+    const statusSelect = wrapper.findAll('select').find((item: any) => item.text().includes('全部状态'))
+    expect(statusSelect).toBeTruthy()
+    expect(statusSelect!.text()).toContain('停用')
+    expect(wrapper.text()).not.toContain('末级指标')
+    expect(wrapper.text()).not.toContain('导入')
+    expect(wrapper.text()).not.toContain('评测报告')
+    // 指标状态已从配置表单移除，由保存草稿/保存配置控制状态流转
+    expect(wrapper.findAll('label').some((label: any) => label.text().includes('指标状态'))).toBe(false)
     const codeInput = wrapper.find('.field input')
     expect((codeInput.element as HTMLInputElement).value).toBe('IMPL-A01')
     expect(codeInput.attributes('disabled')).toBeDefined()
+  })
+
+  it('默认全局展开，底部按钮可切换全局收起/展开', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    expect(wrapper.findAll('.tree-node.l2')).toHaveLength(3)
+    const toggle = wrapper.find('.toggle-all-link')
+    expect(toggle.text()).toBe('收起')
+
+    await toggle.trigger('click')
+    expect(wrapper.findAll('.tree-node.l2')).toHaveLength(0)
+    expect(toggle.text()).toBe('展开')
+
+    await toggle.trigger('click')
+    expect(wrapper.findAll('.tree-node.l2')).toHaveLength(3)
+    expect(toggle.text()).toBe('收起')
+  })
+
+  it('按状态筛选过滤分类树并隐藏空分类', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const statusSelect = wrapper.findAll('select').find((item: any) => item.text().includes('全部状态'))
+    await statusSelect!.setValue('DISABLED')
+    await flushPromises()
+
+    expect(wrapper.findAll('.tree-node.l1')).toHaveLength(1)
+    expect(wrapper.findAll('.tree-node.l2')).toHaveLength(1)
+    expect(wrapper.find('.tree-node.l2').text()).toContain('本息覆盖倍数')
+  })
+
+  it('批量操作在标题区切换为启用/停用/删除/完成并支持多选停用', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.find('.t-batch-tg').trigger('click')
+    expect(wrapper.find('.t-batch-tg').exists()).toBe(false)
+    const batchButtons = wrapper.findAll('.batch-actions button')
+    expect(batchButtons.map((item: any) => item.text())).toEqual(['启用', '停用', '删除', '完成'])
+    expect(wrapper.findAll('.t-chk').length).toBeGreaterThan(0)
+
+    const enabledLeaf = wrapper
+      .findAll('.tree-node.l2')
+      .find((node: any) => node.text().includes('项目名称'))
+    await enabledLeaf!.trigger('click')
+    const disableButton = wrapper
+      .findAll('.batch-actions button')
+      .find((item: any) => item.text() === '停用')
+    await disableButton!.trigger('click')
+    await flushPromises()
+    expect(mocks.updateIndicatorStatus).toHaveBeenCalledWith(11, 'DISABLED')
+    expect(wrapper.find('.batch-actions').exists()).toBe(true)
+
+    await wrapper.find('.batch-actions .tb-done').trigger('click')
+    expect(wrapper.find('.t-batch-tg').exists()).toBe(true)
+  })
+
+  it('批量删除跳过启用指标，仅删除停用或草稿指标', async () => {
+    mocks.deleteIndicator.mockResolvedValue(undefined)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await wrapper.find('.t-batch-tg').trigger('click')
+    const enabledLeaf = wrapper
+      .findAll('.tree-node.l2')
+      .find((node: any) => node.text().includes('项目名称'))
+    const disabledLeaf = wrapper
+      .findAll('.tree-node.l2')
+      .find((node: any) => node.text().includes('本息覆盖倍数'))
+    await enabledLeaf!.trigger('click')
+    await disabledLeaf!.trigger('click')
+    const deleteButton = wrapper
+      .findAll('.batch-actions button')
+      .find((item: any) => item.text() === '删除')
+    await deleteButton!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.deleteIndicator).toHaveBeenCalledTimes(1)
+    expect(mocks.deleteIndicator).toHaveBeenCalledWith(21)
+    expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining('启用中跳过 1 项'))
+  })
+
+  it('删除查询出的指标后清空查询条件并重新查询全部', async () => {
+    mocks.deleteIndicator.mockResolvedValue(undefined)
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const search = wrapper.find('input.search')
+    await search.setValue('项目名称')
+    await search.trigger('keydown.enter')
+    await flushPromises()
+
+    await wrapper.find('.t-batch-tg').trigger('click')
+    const disabledLeaf = wrapper
+      .findAll('.tree-node.l2')
+      .find((node: any) => node.text().includes('本息覆盖倍数'))
+    await disabledLeaf!.trigger('click')
+    const deleteButton = wrapper
+      .findAll('.batch-actions button')
+      .find((item: any) => item.text() === '删除')
+    await deleteButton!.trigger('click')
+    await flushPromises()
+
+    expect((search.element as HTMLInputElement).value).toBe('')
+    expect(mocks.fetchIndicatorTree).toHaveBeenLastCalledWith({ category: undefined, keyword: undefined })
   })
 
   it('指标分类树右边界可拖拽调整宽度并记忆', async () => {
@@ -284,72 +342,128 @@ describe('指标库维护页', () => {
     )
     expect(sqlField).toBeTruthy()
     expect(sqlField!.find('input').exists()).toBe(true)
+    // 试提取仅大模型提取方式展示，SQL 提取不显示该按钮
+    expect(wrapper.findAll('.ind-ops button').some((button: any) => button.text() === '试提取')).toBe(false)
   })
 
-  it('一级分类删除入口：非空分类提示先清空，不调删除接口', async () => {
-    const wrapper = mountPage()
-    await flushPromises()
-
-    const deleteAction = wrapper.findAll('.cat-del')[0]
-    expect(deleteAction.exists()).toBe(true)
-    expect(deleteAction.text()).toBe('×')
-    expect(deleteAction.attributes('aria-label')).toContain('不可删除')
-    await deleteAction.trigger('click')
-    await flushPromises()
-
-    expect(mocks.toast).toHaveBeenCalledWith(
-      expect.stringContaining('仍有指标'),
-      'warn'
-    )
-    expect(wrapper.find('.modal-mask').exists()).toBe(false)
-    expect(mocks.deleteIndicator).not.toHaveBeenCalled()
-  })
-
-  it('空的一级分类确认后调用删除接口', async () => {
-    const emptyGroup = {
-      id: 99,
-      category: 'CUS99',
-      code: 'CUS99',
-      name: '待删除分类',
-      items: []
-    }
+  it('片段提取方式默认知识库检索并兼容历史中文值', async () => {
+    const legacyItem = { ...groups[0].items[0], fragmentMode: '知识库检索' }
+    const emptyItem = { ...groups[0].items[1], id: 12, name: '项目收入描述', fragmentMode: undefined }
     mocks.fetchIndicatorTree.mockResolvedValueOnce({
       ...tree,
-      groups: [...groups, emptyGroup]
+      groups: [{ ...groups[0], items: [legacyItem, emptyItem] }]
     })
-    mocks.deleteIndicator.mockResolvedValueOnce(undefined)
-
     const wrapper = mountPage()
     await flushPromises()
 
-    const categoryNode = wrapper.findAll('.tree-node.l1').find((node) => node.text().includes('待删除分类'))
-    expect(categoryNode).toBeTruthy()
-    await categoryNode!.find('.cat-del').trigger('click')
+    const findFragmentSelect = () => {
+      const fragmentField = wrapper.findAll('.field').find((field) =>
+        field.find('label').text().includes('片段提取方式')
+      )
+      expect(fragmentField).toBeTruthy()
+      return fragmentField!.find('select').element as HTMLSelectElement
+    }
+    // 历史中文名称“知识库检索”应映射到字典编码 KB
+    expect(findFragmentSelect().value).toBe('KB')
+
+    // 空值同样默认知识库检索
+    const emptyLeaf = wrapper
+      .findAll('.tree-node.l2')
+      .find((node: any) => node.text().includes('项目收入描述'))
+    await emptyLeaf!.trigger('click')
+    expect(findFragmentSelect().value).toBe('KB')
+
+    await findButton(wrapper, '保存配置').trigger('click')
     await flushPromises()
-
-    const modal = wrapper.find('.modal-mask')
-    expect(modal.text()).toContain('删除指标分类')
-    expect(modal.text()).toContain('待删除分类')
-
-    await modal.find('.modal-foot .btn.danger').trigger('click')
-    await flushPromises()
-
-    expect(mocks.deleteIndicator).toHaveBeenCalledWith(99)
-    expect(mocks.toast).toHaveBeenCalledWith('分类「待删除分类」已删除')
+    expect(mocks.updateIndicator).toHaveBeenCalledWith(12, expect.objectContaining({ fragmentMode: 'KB' }))
   })
 
-  it('模糊查询按关键字与分类请求后端', async () => {
+  it('大模型提取配置隐藏 API-KEY 类型，提取方式不提供未选择项', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const labels = wrapper.findAll('.field label').map((label: any) => label.text())
+    expect(labels.some((text: string) => text.includes('API-KEY'))).toBe(false)
+
+    const extractField = wrapper.findAll('.field').find((field) =>
+      field.find('label').text().includes('提取方式')
+    )
+    const options = extractField!.findAll('select option').map((option: any) => ({
+      value: option.attributes('value'),
+      text: option.text()
+    }))
+    expect(options).toEqual([
+      { value: 'LLM', text: '大模型提取' },
+      { value: 'SQL', text: 'SQL提取' }
+    ])
+  })
+
+  it('草稿指标不展示启用停用操作，保存草稿以草稿状态提交', async () => {
+    const draftItem = { ...groups[0].items[0], status: 'DRAFT' }
+    mocks.fetchIndicatorTree.mockResolvedValueOnce({
+      ...tree,
+      groups: [{ ...groups[0], items: [draftItem] }]
+    })
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const buttonTexts = wrapper.findAll('.ind-ops button').map((button: any) => button.text())
+    expect(buttonTexts).not.toContain('停用')
+    expect(buttonTexts).not.toContain('启用')
+    expect(buttonTexts).toContain('保存草稿')
+    expect(buttonTexts).toContain('保存配置')
+
+    await findButton(wrapper, '保存草稿').trigger('click')
+    await flushPromises()
+    expect(mocks.updateIndicator).toHaveBeenCalledWith(11, expect.objectContaining({ status: 'DRAFT' }))
+    expect(mocks.toast).toHaveBeenCalledWith(expect.stringContaining('草稿'))
+  })
+
+  it('停用状态的指标展示启用按钮', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const disabledLeaf = wrapper
+      .findAll('.tree-node.l2')
+      .find((node: any) => node.text().includes('本息覆盖倍数'))
+    await disabledLeaf!.trigger('click')
+    const buttonTexts = wrapper.findAll('.ind-ops button').map((button: any) => button.text())
+    expect(buttonTexts).toContain('启用')
+    expect(buttonTexts).not.toContain('停用')
+  })
+
+  it('模糊查询输入时不请求，按回车后才携带关键字查询', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+    mocks.fetchIndicatorTree.mockClear()
+
+    const search = wrapper.find('input.search')
+    await search.setValue('收入')
+    await flushPromises()
+    expect(mocks.fetchIndicatorTree).not.toHaveBeenCalled()
+
+    await search.trigger('keydown.enter')
+    await flushPromises()
+    expect(mocks.fetchIndicatorTree).toHaveBeenLastCalledWith({ category: undefined, keyword: '收入' })
+  })
+
+  it('清空搜索框后立即重新查询全部指标', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
     const search = wrapper.find('input.search')
     await search.setValue('收入')
+    await search.trigger('keydown.enter')
+    await flushPromises()
+    mocks.fetchIndicatorTree.mockClear()
+
+    await search.setValue('')
     await flushPromises()
 
-    expect(mocks.fetchIndicatorTree).toHaveBeenLastCalledWith({ category: undefined, keyword: '收入' })
+    expect(mocks.fetchIndicatorTree).toHaveBeenCalledWith({ category: undefined, keyword: undefined })
   })
 
-  it('保存配置提交当前指标表单', async () => {
+  it('保存配置提交当前指标表单并默认启用', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
@@ -380,7 +494,7 @@ describe('指标库维护页', () => {
     expect(mocks.toast).toHaveBeenCalledWith('指标「项目名称」已停用')
   })
 
-  it('试提取展示指标值、置信度与原文片段', async () => {
+  it('试提取弹窗支持上传文件，底部提供提取和关闭按钮', async () => {
     const wrapper = mountPage()
     await flushPromises()
 
@@ -391,19 +505,24 @@ describe('指标库维护页', () => {
     expect(setupText).not.toContain('数据来源')
     expect(setupText).not.toContain('本地材料仅用于本次试提取')
     expect(setupText).not.toContain('试提取结果不写入正式指标值')
+    expect(wrapper.findAll('.modal-foot button').map((button: any) => button.text())).toEqual(['关闭', '提取'])
+    expect(setupText).toContain('基于片段提取项目名称')
 
-    await findButton(wrapper, '开始试提取').trigger('click')
+    await wrapper.find('.modal-foot .btn.primary').trigger('click')
     await flushPromises()
-
-    expect(mocks.testIndicator).toHaveBeenCalledWith(11, expect.objectContaining({ projectCode: '3401002026001' }))
-    expect(wrapper.find('.modal').text()).toContain('45,300')
-    expect(wrapper.find('.modal').text()).toContain('0.96')
-    expect(wrapper.find('.modal').text()).toContain('本项目总投资 45,300 万元')
+    expect(mocks.toast).toHaveBeenCalledWith('请上传本地材料', 'warn')
+    expect(mocks.testIndicatorFile).not.toHaveBeenCalled()
   })
 
-  it('支持上传本地材料并调用文件试提取接口', async () => {
+  it('上传材料点击提取后调用模型并用独立弹窗展示指标与原文片段', async () => {
     const wrapper = mountPage()
     await flushPromises()
+
+    // 修改页面上的 AI 指标提取提示词，验证未保存的提取词也会作为提取词传给模型
+    const promptField = wrapper.findAll('.field').find((field) =>
+      field.find('label').text().includes('AI 指标提取提示词')
+    )
+    await promptField!.find('textarea').setValue('自定义提取词：读取材料中的项目名称')
 
     await findButton(wrapper, '试提取').trigger('click')
     await flushPromises()
@@ -416,14 +535,92 @@ describe('指标库维护页', () => {
     expect(wrapper.find('.modal').text()).toContain('本地实施方案.txt')
     expect(mocks.testIndicatorFile).not.toHaveBeenCalled()
 
-    await findButton(wrapper, '开始试提取').trigger('click')
+    await wrapper.find('.modal-foot .btn.primary').trigger('click')
     await flushPromises()
 
     expect(mocks.testIndicatorFile).toHaveBeenCalledTimes(1)
-    expect(mocks.testIndicatorFile).toHaveBeenCalledWith(11, file)
+    expect(mocks.testIndicatorFile).toHaveBeenCalledWith(11, file, '自定义提取词：读取材料中的项目名称')
     expect(mocks.testIndicator).not.toHaveBeenCalled()
-    expect(wrapper.find('.modal').text()).toContain('本地材料提取值')
-    expect(wrapper.find('.modal').text()).toContain('本地上传材料已解析')
+    const resultText = wrapper.find('.modal').text()
+    expect(resultText).toContain('试提取结果')
+    expect(resultText).toContain('项目名称')
+    expect(resultText).toContain('本地材料提取值')
+    expect(resultText).toContain('项目名称：本地材料提取值')
+    // 结果弹窗不展示置信度和底部小字说明
+    expect(resultText).not.toContain('置信度')
+    expect(resultText).not.toContain('0.91')
+    expect(resultText).not.toContain('本地上传材料已解析')
+  })
+
+  it('试提取模型失败时提示失败并保留上传弹窗，不展示结果弹窗', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    await findButton(wrapper, '试提取').trigger('click')
+    await flushPromises()
+    const fileInput = wrapper.find('input[type="file"]')
+    const file = new File(['项目名称：本地材料提取值'], '本地实施方案.txt', { type: 'text/plain' })
+    Object.defineProperty(fileInput.element, 'files', { value: [file], configurable: true })
+    await fileInput.trigger('change')
+    mocks.testIndicatorFile.mockRejectedValueOnce(new Error('试提取失败：未接入模型通道'))
+
+    await wrapper.find('.modal-foot .btn.primary').trigger('click')
+    await flushPromises()
+
+    expect(mocks.toast).toHaveBeenCalledWith('试提取失败：未接入模型通道', 'err')
+    expect(wrapper.findAll('.modal')).toHaveLength(1)
+    expect(wrapper.find('.modal').text()).toContain('上传本地材料')
+    expect(wrapper.find('.modal').text()).not.toContain('试提取结果')
+  })
+
+  it('AI 美化支持空内容生成并可直接撤销回空内容', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const promptField = wrapper.findAll('.field').find((field) =>
+      field.find('label').text().includes('AI 指标提取提示词')
+    )
+    await promptField!.find('textarea').setValue('')
+    await findButton(wrapper, 'AI美化').trigger('click')
+    await flushPromises()
+
+    expect(mocks.polishIndicatorPrompt).toHaveBeenCalledWith(11, {
+      promptExtract: '',
+      name: '项目名称',
+      fragmentMode: 'KB'
+    })
+    expect((promptField!.find('textarea').element as HTMLTextAreaElement).value)
+      .toBe('请提取实施方案中项目名称为建设项目的全称，并注明材料出处。')
+    expect(mocks.updateIndicator).not.toHaveBeenCalled()
+
+    await findButton(wrapper, '撤销').trigger('click')
+    expect((promptField!.find('textarea').element as HTMLTextAreaElement).value).toBe('')
+    expect(mocks.toast).toHaveBeenCalledWith('已撤销 AI 美化')
+  })
+
+  it('AI 美化已有提示词后回填并保留失败原文', async () => {
+    const wrapper = mountPage()
+    await flushPromises()
+
+    const promptField = wrapper.findAll('.field').find((field) =>
+      field.find('label').text().includes('AI 指标提取提示词')
+    )
+    const original = '基于片段提取项目名称'
+    expect((promptField!.find('textarea').element as HTMLTextAreaElement).value).toBe(original)
+
+    await findButton(wrapper, 'AI美化').trigger('click')
+    await flushPromises()
+    expect((promptField!.find('textarea').element as HTMLTextAreaElement).value)
+      .toBe('请提取实施方案中项目名称为建设项目的全称，并注明材料出处。')
+
+    await findButton(wrapper, '撤销').trigger('click')
+    expect((promptField!.find('textarea').element as HTMLTextAreaElement).value).toBe(original)
+
+    mocks.polishIndicatorPrompt.mockRejectedValueOnce(new Error('AI 美化失败：模型服务不可用'))
+    await findButton(wrapper, 'AI美化').trigger('click')
+    await flushPromises()
+    expect(mocks.toast).toHaveBeenCalledWith('AI 美化失败：模型服务不可用', 'err')
+    expect((promptField!.find('textarea').element as HTMLTextAreaElement).value).toBe(original)
   })
 
   it('新增指标按草稿状态提交', async () => {
@@ -441,114 +638,4 @@ describe('指标库维护页', () => {
     )
   })
 
-  it('下载真实指标导入模板文件', async () => {
-    const clickSpy = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
-    const wrapper = mountPage()
-    await flushPromises()
-
-    await findButton(wrapper, '导入').trigger('click')
-    await findButton(wrapper, '下载模板').trigger('click')
-    await flushPromises()
-
-    expect(mocks.downloadIndicatorTemplate).toHaveBeenCalledTimes(1)
-    expect(clickSpy).toHaveBeenCalled()
-    clickSpy.mockRestore()
-    expect(globalThis.URL.createObjectURL).toHaveBeenCalled()
-    expect(globalThis.URL.revokeObjectURL).toHaveBeenCalledWith('blob:indicator-template')
-  })
-
-  it('导入先解析预览再确认入库', async () => {
-    mocks.previewIndicatorImport.mockResolvedValue({
-      total: 2,
-      okCount: 1,
-      skipCount: 1,
-      rows: [
-        { rowNo: 1, category: '实施方案指标', name: '绩效目标表完整性', preCode: 'IMPL-A09', status: 'OK', reason: '可导入（草稿）' },
-        { rowNo: 2, category: '财评报告指标', name: '项目总投资', preCode: '', status: 'SKIP', reason: '与现有指标重名' }
-      ]
-    })
-    mocks.confirmIndicatorImport.mockResolvedValue(1)
-    const wrapper = mountPage()
-    await flushPromises()
-
-    await findButton(wrapper, '导入').trigger('click')
-
-    expect(wrapper.findAll('.imp-ix')).toHaveLength(0)
-    expect(wrapper.find('.imp-file').classes()).not.toContain('selected')
-
-    const fileInput = wrapper.find('.imp-file input[type="file"]')
-    Object.defineProperty(fileInput.element, 'files', {
-      value: [new File(['demo'], '指标导入模板.xlsx')],
-      configurable: true
-    })
-    await fileInput.trigger('change')
-
-    expect(wrapper.find('.imp-file').classes()).toContain('selected')
-    expect(wrapper.find('.imp-file-meta b').text()).toBe('指标导入模板.xlsx')
-    expect(findButton(wrapper, '解析预览').exists()).toBe(true)
-
-    await findButton(wrapper, '解析预览').trigger('click')
-    await flushPromises()
-
-    expect(wrapper.text()).toContain('IMPL-A09')
-    expect(wrapper.text()).toContain('与现有指标重名')
-    expect(wrapper.find('.imp-stats').text()).toContain('读取行数')
-    expect(findButton(wrapper, '确认导入（1）').exists()).toBe(true)
-
-    await findButton(wrapper, '确认导入').trigger('click')
-    await flushPromises()
-
-    expect(mocks.confirmIndicatorImport).toHaveBeenCalledWith(expect.arrayContaining([
-      expect.objectContaining({ name: '绩效目标表完整性', status: 'OK' })
-    ]))
-  })
-
-  it('导入弹窗支持拖拽选择、移除文件和格式校验', async () => {
-    const wrapper = mountPage()
-    await flushPromises()
-
-    await findButton(wrapper, '导入').trigger('click')
-
-    await wrapper.find('.imp-file').trigger('drop', {
-      dataTransfer: { files: [new File(['demo'], '指标导入模板.xlsx')] }
-    })
-    await flushPromises()
-
-    expect(wrapper.find('.imp-file').classes()).toContain('selected')
-    expect(wrapper.find('.imp-file-meta b').text()).toBe('指标导入模板.xlsx')
-
-    await wrapper.find('.imp-file-remove').trigger('click')
-    expect(wrapper.find('.imp-file').classes()).not.toContain('selected')
-    expect(wrapper.find('.imp-upload-text').exists()).toBe(true)
-
-    const invalidInput = wrapper.find('.imp-file input[type="file"]')
-    Object.defineProperty(invalidInput.element, 'files', {
-      value: [new File(['demo'], '指标.txt')],
-      configurable: true
-    })
-    await invalidInput.trigger('change')
-
-    expect(mocks.toast).toHaveBeenCalledWith('仅支持 .xlsx / .xls 格式文件', 'warn')
-    expect(wrapper.find('.imp-file').classes()).not.toContain('selected')
-  })
-
-  it('打开评测报告并支持重新评测', async () => {
-    const wrapper = mountPage()
-    await flushPromises()
-
-    const link = wrapper.findAll('a').find((item: any) => item.text() === '评测报告')
-    await link!.trigger('click')
-    await flushPromises()
-
-    expect(mocks.fetchEvaluationReport).toHaveBeenCalled()
-    expect(wrapper.find('.modal').text()).toContain('EVAL-20261201')
-    expect(wrapper.find('.modal').text()).toContain('92.50%')
-    expect(wrapper.find('.modal').text()).toContain('IMPL-A04')
-
-    await findButton(wrapper, '重新评测').trigger('click')
-    await flushPromises()
-
-    expect(mocks.runEvaluation).toHaveBeenCalled()
-    expect(wrapper.find('.modal').text()).toContain('EVAL-20261202')
-  })
 })

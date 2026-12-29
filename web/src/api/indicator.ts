@@ -52,13 +52,32 @@ export function testIndicator(id: number, data: any) {
   return request.post(`/indicator/${id}/test`, data) as Promise<any>
 }
 
-export function testIndicatorFile(id: number, file: File) {
+/**
+ * 上传本地材料试提取。
+ * promptExtract 为页面当前填写的 AI 指标提取提示词，作为本次提取词透传给模型。
+ */
+export function testIndicatorFile(id: number, file: File, promptExtract?: string) {
   const form = new FormData()
   form.append('file', file)
+  // 仅在有提示词时追加，后端未收到时回退指标已保存配置
+  if (promptExtract) {
+    form.append('promptExtract', promptExtract)
+  }
   return request.post(`/indicator/${id}/test-file`, form, {
     headers: { 'Content-Type': 'multipart/form-data' },
     timeout: 180000
   }) as Promise<any>
+}
+
+/**
+ * AI 美化指标提取提示词。
+ * promptExtract 为空时由模型根据指标信息生成初版提示词，返回优化后的正文。
+ */
+export function polishIndicatorPrompt(
+  id: number,
+  data: { promptExtract: string; name?: string; fragmentMode?: string }
+) {
+  return request.post(`/indicator/${id}/polish-prompt`, data, { timeout: 120000 }) as Promise<string>
 }
 
 export function fetchIndicatorValues(params: { projectId?: number; indicatorId?: number }) {

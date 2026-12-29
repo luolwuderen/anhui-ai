@@ -5,11 +5,13 @@ import cn.com.css.biz.dto.IndicatorImportPreviewVO;
 import cn.com.css.biz.dto.IndicatorImportRow;
 import cn.com.css.biz.dto.IndicatorMoveRequest;
 import cn.com.css.biz.dto.IndicatorOptionVO;
+import cn.com.css.biz.dto.IndicatorPromptPolishRequest;
 import cn.com.css.biz.dto.IndicatorSaveRequest;
 import cn.com.css.biz.dto.IndicatorTestRequest;
 import cn.com.css.biz.dto.IndicatorTestResultVO;
 import cn.com.css.biz.dto.IndicatorTreeVO;
 import cn.com.css.biz.entity.BizIndicator;
+import cn.com.css.biz.service.IndicatorPromptService;
 import cn.com.css.biz.service.IndicatorService;
 import cn.com.css.common.api.Result;
 import cn.com.css.system.audit.annotation.AuditLog;
@@ -40,6 +42,7 @@ import java.util.List;
 public class IndicatorController {
 
     private final IndicatorService indicatorService;
+    private final IndicatorPromptService indicatorPromptService;
 
     @GetMapping("/tree")
     @PreAuthorize("hasAuthority('indicator:list')")
@@ -132,7 +135,19 @@ public class IndicatorController {
     @AuditLog(module = "指标库", action = "上传本地材料试提取")
     @PreAuthorize("hasAuthority('indicator:test')")
     public Result<IndicatorTestResultVO> testFile(@PathVariable Long id,
-                                                  @RequestParam("file") MultipartFile file) {
-        return Result.ok(indicatorService.testUpload(id, file));
+                                                  @RequestParam("file") MultipartFile file,
+                                                  @RequestParam(value = "promptExtract", required = false)
+                                                  String promptExtract) {
+        // 将页面当前填写的 AI 指标提取提示词透传给试提取，作为本次提取要求
+        return Result.ok(indicatorService.testUpload(id, file, promptExtract));
+    }
+
+    @PostMapping("/{id}/polish-prompt")
+    @AuditLog(module = "指标库", action = "AI美化指标提示词")
+    @PreAuthorize("hasAuthority('indicator:update')")
+    public Result<String> polishPrompt(@PathVariable Long id,
+                                       @RequestBody(required = false) IndicatorPromptPolishRequest request) {
+        // 将页面当前提示词与指标信息交给模型生成或润色，结果由前端确认后回填
+        return Result.ok(indicatorPromptService.beautify(id, request));
     }
 }

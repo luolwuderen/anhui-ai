@@ -2,12 +2,14 @@
   <div id="login-screen">
     <img class="lg-scenery" :src="sceneryUrl" alt="" aria-hidden="true" />
 
-    <div class="lg-brand">
+    <!-- 品牌、登录卡片和页脚跟随 2K 宽屏等比放大；松树背景保持按视口铺底，不参与缩放 -->
+    <div class="lg-brand" :style="{ zoom: screenScale }">
       <img class="lg-emblem" :src="emblemUrl" alt="安徽省财政厅徽标" />
-      <h1>专项债券项目 <em>AI 智能审核</em></h1>
+      <!-- 仅 AI 使用高亮色，智能审核与专项债券项目保持同一主色 -->
+      <h1>专项债券项目 <em>AI</em> 智能审核</h1>
     </div>
 
-    <div class="lg-card">
+    <div class="lg-card" :style="{ zoom: screenScale * CARD_SCALE }">
       <div class="lg-illu">
         <img :src="illustrationUrl" alt="" aria-hidden="true" />
       </div>
@@ -21,11 +23,43 @@
         <div class="lg-err" :class="{ show: !!errMsg }">{{ errMsg }}</div>
         <div class="lg-field">
           <label>账号</label>
-          <div class="lg-input">
+          <div class="lg-input lg-account">
             <svg class="lg-ic" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8.2" r="3.2" /><path d="M4.8 19.6c1.3-3.3 4-4.9 7.2-4.9s5.9 1.6 7.2 4.9" /></svg>
-            <select v-model="form.username" @change="onAccountChange">
-              <option v-for="account in accounts" :key="account" :value="account">{{ account }}</option>
-            </select>
+            <!-- 账号支持直接输入，也可从本地记住的账号下拉中选择 -->
+            <input
+              v-model.trim="form.username"
+              type="text"
+              placeholder="请输入账号"
+              autocomplete="username"
+              @focus="onAccountFocus"
+              @input="onAccountInput"
+              @blur="closeAccountMenu"
+              @keyup.enter="submit"
+            />
+            <button
+              class="lg-account-toggle"
+              type="button"
+              title="展开或收起记住的账号"
+              :aria-expanded="accountMenuOpen"
+              @mousedown.prevent
+              @click="toggleAccountMenu"
+            >
+              <svg :class="{ open: accountMenuOpen }" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6" /></svg>
+            </button>
+            <transition name="account-menu">
+              <ul v-if="accountMenuOpen" class="lg-account-menu">
+                <li v-if="!filteredAccounts.length" class="lg-account-empty">暂无记住的账号</li>
+                <li
+                  v-for="account in filteredAccounts"
+                  :key="account"
+                  :class="{ active: account === form.username }"
+                  @mousedown.prevent
+                  @click="pickAccount(account)"
+                >
+                  {{ account }}
+                </li>
+              </ul>
+            </transition>
           </div>
         </div>
         <div class="lg-field">
@@ -54,7 +88,7 @@
       </div>
     </div>
 
-    <div class="lg-copy">
+    <div class="lg-copy" :style="{ zoom: screenScale }">
       <i class="lg-copy-line"></i>
       <span>建设单位<b>安徽省财政厅</b></span>
       <i class="lg-copy-line"></i>
@@ -65,11 +99,11 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessageBox } from 'element-plus'
 import ChangePasswordDialog from './login/ChangePasswordDialog.vue'
-import sceneryUrl from '@/assets/login/login-scenery.jpg'
+import sceneryUrl from '@/assets/login/login-scenery-wide.jpg'
 import illustrationUrl from '@/assets/login/login-illustration.jpg'
 import emblemUrl from '@/assets/login/emblem.png'
 import { useUserStore } from '@/stores/user'
@@ -81,14 +115,28 @@ import {
   type LoginConfig
 } from '@/api/auth'
 
-const REMEMBER_KEY = 'login:username'
-const accounts = ['admin', 'secadmin', 'auditadmin', 'bizuser']
+// 记住账号列表存入本地缓存；保留旧版单账号 key 用于兼容历史缓存
+const REMEMBER_ACCOUNTS_KEY = 'login:accounts'
+const LEGACY_REMEMBER_KEY = 'login:username'
+const MAX_REMEMBERED_ACCOUNTS = 8
+// 登录页以 1920 宽度为设计基准，2K 等宽屏按比例放大，避免卡片和插画显得过小
+const DESIGN_VIEWPORT_WIDTH = 1920
+const MAX_LOGIN_SCALE = 1.5
+// 登录卡片在自适应缩放基础上整体再缩小为 0.9 倍
+const CARD_SCALE = 0.9
+const screenScale = ref(1)
+
+function updateScreenScale() {
+  // 以页面可视宽度相对设计稿的比例计算缩放值，小屏保持原尺寸，宽屏最多放大到 1.5 倍
+  const widthScale = window.innerWidth / DESIGN_VIEWPORT_WIDTH
+  screenScale.value = Math.min(MAX_LOGIN_SCALE, Math.max(1, Number(widthScale.toFixed(4))))
+}
 
 const router = useRouter()
 const route = useRoute()
 const store = useUserStore()
 
-const form = reactive({ username: 'admin', password: 'Admin@123', captcha: '' })
+const form = reactive({ username: '', password: 'Admin@123', captcha: '' })
 const captcha = reactive({ key: '', image: '' })
 const loginConfig = ref<LoginConfig>({
   captchaEnabled: true,
@@ -103,7 +151,63 @@ const loading = ref(false)
 const remember = ref(true)
 const errMsg = ref('')
 const pwdDialog = ref<any>()
+const rememberedAccounts = ref<string[]>([])
+const accountMenuOpen = ref(false)
+const accountFilter = ref('')
+let accountBlurTimer: ReturnType<typeof setTimeout> | undefined
 let pendingRedirect = '/home'
+
+const filteredAccounts = computed(() => {
+  // 输入时按关键字过滤本地账号；展开下拉时展示全部已记住账号
+  const keyword = accountFilter.value.trim().toLowerCase()
+  if (!keyword) {
+    return rememberedAccounts.value
+  }
+  return rememberedAccounts.value.filter((account) => account.toLowerCase().includes(keyword))
+})
+
+function normalizeAccount(value: unknown) {
+  // 统一去除账号首尾空格，兼容旧缓存和异常数据
+  return typeof value === 'string' ? value.trim() : ''
+}
+
+function loadRememberedAccounts() {
+  // 从本地缓存读取记住的账号列表，同时兼容旧版本单账号缓存
+  const result: string[] = []
+  const pushAccount = (value: unknown) => {
+    const account = normalizeAccount(value)
+    if (account && !result.includes(account)) {
+      result.push(account)
+    }
+  }
+  try {
+    const raw = localStorage.getItem(REMEMBER_ACCOUNTS_KEY)
+    if (raw) {
+      const parsed = JSON.parse(raw)
+      if (Array.isArray(parsed)) {
+        parsed.forEach(pushAccount)
+      }
+    }
+  } catch {
+    // 本地缓存格式非法时忽略，后续登录成功会重新写入
+  }
+  pushAccount(localStorage.getItem(LEGACY_REMEMBER_KEY))
+  return result.slice(0, MAX_REMEMBERED_ACCOUNTS)
+}
+
+function storeRememberedAccount(username: string) {
+  // 登录成功后把当前账号插入列表首位并去重，只保留最近记住的若干账号
+  const account = normalizeAccount(username)
+  if (!account) {
+    return
+  }
+  const next = [account, ...rememberedAccounts.value.filter((item) => item !== account)].slice(
+    0,
+    MAX_REMEMBERED_ACCOUNTS
+  )
+  rememberedAccounts.value = next
+  localStorage.setItem(REMEMBER_ACCOUNTS_KEY, JSON.stringify(next))
+}
 
 async function refreshCaptcha() {
   if (!loginConfig.value.captchaEnabled) {
@@ -119,12 +223,54 @@ async function refreshCaptcha() {
   }
 }
 
-function onAccountChange() {
+function onAccountFocus() {
+  // 聚焦时展示全部已记住账号，关闭输入过滤
   errMsg.value = ''
+  accountFilter.value = ''
+  accountMenuOpen.value = rememberedAccounts.value.length > 0
+}
+
+function onAccountInput() {
+  // 手动输入时清除错误提示，并按输入内容过滤本地记住的账号
+  errMsg.value = ''
+  accountFilter.value = form.username
+  accountMenuOpen.value = rememberedAccounts.value.length > 0
+}
+
+function toggleAccountMenu() {
+  // 点击箭头展开/收起账号下拉
+  if (accountMenuOpen.value) {
+    accountMenuOpen.value = false
+    return
+  }
+  accountFilter.value = ''
+  accountMenuOpen.value = true
+}
+
+function pickAccount(account: string) {
+  // 选择下拉账号后回填输入框并收起菜单
+  form.username = account
+  errMsg.value = ''
+  accountFilter.value = ''
+  accountMenuOpen.value = false
+}
+
+function closeAccountMenu() {
+  // 延迟收起，保证点击下拉项时 click 事件能正常触发
+  if (accountBlurTimer) {
+    clearTimeout(accountBlurTimer)
+  }
+  accountBlurTimer = setTimeout(() => {
+    accountMenuOpen.value = false
+  }, 120)
 }
 
 async function submit() {
   errMsg.value = ''
+  if (!form.username.trim()) {
+    errMsg.value = '请输入账号'
+    return
+  }
   if (!form.password.trim()) {
     errMsg.value = '请输入登录密码'
     return
@@ -152,10 +298,9 @@ async function submit() {
 
 async function afterLogin(data: any) {
   await store.loadMenus()
+  // 登录成功后仅在勾选“记住账号”时写入本地缓存，未勾选则保持本地记录不变
   if (remember.value) {
-    localStorage.setItem(REMEMBER_KEY, form.username)
-  } else {
-    localStorage.removeItem(REMEMBER_KEY)
+    storeRememberedAccount(form.username || data?.user?.username || '')
   }
   pendingRedirect = (route.query.redirect as string) || '/home'
   if (data?.mustChangePassword) {
@@ -205,9 +350,13 @@ async function consumeTicket() {
 }
 
 onMounted(async () => {
-  const saved = localStorage.getItem(REMEMBER_KEY)
-  if (saved && accounts.includes(saved)) {
-    form.username = saved
+  // 初始化 2K 宽屏缩放并监听窗口尺寸变化
+  updateScreenScale()
+  window.addEventListener('resize', updateScreenScale)
+  // 从本地缓存加载记住的账号，并默认回填最近一次成功登录的账号
+  rememberedAccounts.value = loadRememberedAccounts()
+  if (!form.username.trim() && rememberedAccounts.value.length > 0) {
+    form.username = rememberedAccounts.value[0]
   }
   try {
     loginConfig.value = await fetchLoginConfig()
@@ -216,6 +365,14 @@ onMounted(async () => {
   }
   await refreshCaptcha()
   await consumeTicket()
+})
+
+onBeforeUnmount(() => {
+  // 离开登录页时移除缩放监听并清理下拉收起定时器
+  window.removeEventListener('resize', updateScreenScale)
+  if (accountBlurTimer) {
+    clearTimeout(accountBlurTimer)
+  }
 })
 </script>
 
@@ -235,19 +392,18 @@ onMounted(async () => {
   font-family: "PingFang SC", "Microsoft YaHei", "Helvetica Neue", Arial, sans-serif;
 }
 
-/* ===== 左侧山水背景 ===== */
+/* ===== 整屏松树山水背景 ===== */
 .lg-scenery {
   position: absolute;
-  left: 0;
-  bottom: 2.4vh;
-  height: 84vh;
-  max-height: 800px;
-  width: auto;
+  inset: 0;
+  /* 宽屏延展图铺满视口：松树高度约占屏幕下方 3/4，右下延展远山承接登录卡片底部 */
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: left bottom;
   z-index: 0;
   pointer-events: none;
   user-select: none;
-  -webkit-mask-image: linear-gradient(90deg, #000 52%, rgba(0, 0, 0, 0.55) 78%, transparent 97%);
-  mask-image: linear-gradient(90deg, #000 52%, rgba(0, 0, 0, 0.55) 78%, transparent 97%);
 }
 
 /* ===== 顶部品牌 ===== */
@@ -291,7 +447,8 @@ onMounted(async () => {
   transform: translateY(-50%);
   z-index: 2;
   display: flex;
-  width: 780px;
+  /* 收窄卡片总宽并加大纵向留白，让整体比例更修长、右侧表单区域保持紧凑 */
+  width: 640px;
   border-radius: 18px;
   overflow: hidden;
   background: #fff;
@@ -299,26 +456,33 @@ onMounted(async () => {
   box-shadow: 0 22px 54px rgba(31, 84, 120, 0.19);
 }
 
-/* 左侧插画 */
+/* 左侧插画：适度收窄蓝色插画区，保持与右侧表单的均衡比例 */
 .lg-illu {
   position: relative;
-  flex: 0 0 330px;
-  width: 330px;
+  flex: 0 0 256px;
+  width: 256px;
   overflow: hidden;
-  background: linear-gradient(160deg, #43a7da 0%, #2b93cf 55%, #1f83c4 100%);
+  /* 背景色贴近插画上下边缘底色，减少等比缩放留白处的色差 */
+  background: linear-gradient(180deg, #4db1e2 0%, #3a9cd3 52%, #308fc3 100%);
 }
 .lg-illu img {
   width: 100%;
   height: 100%;
-  object-fit: cover;
+  /* 按比例完整缩放插画，不裁剪内容，上下留白由蓝色背景衔接 */
+  object-fit: contain;
+  object-position: center;
   display: block;
+  /* 上下边缘轻微渐隐，让插画底色与蓝色面板自然过渡 */
+  -webkit-mask-image: linear-gradient(180deg, transparent 0%, #000 9%, #000 91%, transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0%, #000 9%, #000 91%, transparent 100%);
 }
 
 /* 右侧表单 */
 .lg-card-in {
   flex: 1;
   min-width: 0;
-  padding: 28px 38px 24px;
+  /* 收窄表单区左右内边距，同时加大上下内边距拉高卡片整体高度 */
+  padding: 34px 34px 30px;
   display: flex;
   flex-direction: column;
 }
@@ -359,11 +523,11 @@ onMounted(async () => {
 }
 
 .lg-field {
-  margin-top: 12px;
+  margin-top: 16px;
 }
 .lg-field label {
   display: block;
-  margin-bottom: 8px;
+  margin-bottom: 9px;
   font-size: 14px;
   line-height: 1.2;
   color: #667789;
@@ -382,8 +546,7 @@ onMounted(async () => {
   color: #9aaabe;
   pointer-events: none;
 }
-.lg-input input,
-.lg-input select {
+.lg-input input {
   width: 100%;
   height: 47px;
   padding: 0 42px 0 42px;
@@ -400,20 +563,83 @@ onMounted(async () => {
   color: #a9b8c6;
   font-size: 14px;
 }
-.lg-input input:focus,
-.lg-input select:focus {
+.lg-input input:focus {
   border-color: #2b97d4;
   background: #fff;
   box-shadow: 0 0 0 3px rgba(43, 151, 212, 0.13);
 }
-.lg-input select {
-  appearance: none;
-  -webkit-appearance: none;
+/* 账号输入框右侧下拉按钮与历史账号列表 */
+.lg-account-toggle {
+  position: absolute;
+  top: 0;
+  right: 4px;
+  width: 34px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: #8497ab;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   cursor: pointer;
-  padding-right: 40px;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='16' height='16' viewBox='0 0 24 24' fill='none' stroke='%238499ab' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 16px center;
+}
+.lg-account-toggle:hover {
+  color: var(--lg-blue);
+}
+.lg-account-toggle svg {
+  width: 16px;
+  height: 16px;
+  transition: transform 0.18s ease;
+}
+.lg-account-toggle svg.open {
+  transform: rotate(180deg);
+}
+.lg-account-menu {
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  right: 0;
+  z-index: 20;
+  margin: 0;
+  padding: 5px;
+  list-style: none;
+  max-height: 178px;
+  overflow-y: auto;
+  border: 1px solid #dce7f0;
+  border-radius: 10px;
+  background: #fff;
+  box-shadow: 0 10px 24px rgba(31, 84, 120, 0.16);
+}
+.lg-account-menu li {
+  padding: 9px 12px;
+  border-radius: 7px;
+  font-size: 14px;
+  color: #33475b;
+  cursor: pointer;
+  transition: background 0.15s, color 0.15s;
+}
+.lg-account-menu li:hover,
+.lg-account-menu li.active {
+  background: #eaf5fd;
+  color: #1479b8;
+}
+.lg-account-menu li.lg-account-empty {
+  color: #9aa9b7;
+  cursor: default;
+}
+.lg-account-menu li.lg-account-empty:hover {
+  background: transparent;
+  color: #9aa9b7;
+}
+.account-menu-enter-active,
+.account-menu-leave-active {
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+.account-menu-enter-from,
+.account-menu-leave-to {
+  opacity: 0;
+  transform: translateY(-4px);
 }
 .lg-eye {
   position: absolute;
@@ -455,7 +681,7 @@ onMounted(async () => {
 }
 
 .lg-btn {
-  margin-top: 18px;
+  margin-top: 22px;
   width: 100%;
   height: 50px;
   border: none;
@@ -484,7 +710,7 @@ onMounted(async () => {
 }
 
 .lg-foot {
-  margin-top: 22px;
+  margin-top: 36px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -569,8 +795,7 @@ onMounted(async () => {
   .lg-field {
     margin-top: 10px;
   }
-  .lg-input input,
-  .lg-input select {
+  .lg-input input {
     height: 46px;
   }
   .lg-code-img {
@@ -582,9 +807,6 @@ onMounted(async () => {
   }
   .lg-foot {
     margin-top: 16px;
-  }
-  .lg-scenery {
-    height: 76vh;
   }
 }
 
@@ -666,7 +888,6 @@ onMounted(async () => {
 @media (prefers-reduced-motion: reduce) {
   .lg-btn,
   .lg-input input,
-  .lg-input select,
   .lg-code-img {
     transition: none;
   }

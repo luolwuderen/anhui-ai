@@ -10,6 +10,7 @@ import cn.com.css.biz.entity.BizKbLib;
 import cn.com.css.biz.mapper.BizAiPromptMapper;
 import cn.com.css.biz.service.impl.AiPromptServiceImpl;
 import cn.com.css.biz.service.impl.IndicatorExtractServiceImpl;
+import cn.com.css.common.exception.BizException;
 import cn.com.css.system.mapper.SysDictItemMapper;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -17,9 +18,11 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyBoolean;
 import static org.mockito.ArgumentMatchers.anyInt;
@@ -71,6 +74,52 @@ class IndicatorExtractServiceTest {
         assertThat(result.getSourceFragment()).contains("总投资");
         assertThat(result.getConfidence()).isEqualByComparingTo("0.9200");
         assertThat(result.getMessage()).contains("真实提取完成");
+    }
+
+    @Test
+    @DisplayName("试提取时使用传入的 AI 指标提取提示词作为提取词")
+    void shouldUsePromptOverrideForTrialExtraction() {
+        when(gateway.isConfigured()).thenReturn(true);
+        when(gateway.chat(any(AiChatScene.class), anyString(), anyString(), anyBoolean(), any()))
+                .thenReturn(chat("{\"value\":\"45,300\",\"basis\":\"本项目总投资 45,300 万元\","
+                        + "\"page\":3,\"confidence\":0.92,\"found\":true}"));
+        BizIndicator indicator = indicator(11L, "IMPL-A01", "项目总投资");
+        indicator.setPromptExtract("旧的提取提示词");
+
+        service.extractTrialOne(indicator, "本项目总投资 45,300 万元", null, "请提取总投资金额作为提取词");
+
+        ArgumentCaptor<String> userPrompt = ArgumentCaptor.forClass(String.class);
+        verify(gateway).chat(any(AiChatScene.class), anyString(), userPrompt.capture(), anyBoolean(), any());
+        assertThat(userPrompt.getValue())
+                .contains("请提取总投资金额作为提取词")
+                .doesNotContain("旧的提取提示词");
+    }
+
+    @Test
+    @DisplayName("试提取未接入模型时直接失败，不使用本地规则兜底")
+    void shouldFailTrialExtractionWhenModelNotConfigured() {
+        when(gateway.isConfigured()).thenReturn(false);
+
+        assertThatThrownBy(() -> service.extractTrialOne(
+                indicator(11L, "IMPL-A01", "项目总投资"), "材料片段", null, "提取项目总投资"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("试提取失败")
+                .hasMessageContaining("未接入模型");
+        verify(gateway, never()).chat(any(AiChatScene.class), anyString(), anyString(), anyBoolean(), any());
+    }
+
+    @Test
+    @DisplayName("试提取模型调用失败时直接失败，不降级本地兜底")
+    void shouldFailTrialExtractionWhenModelThrows() {
+        when(gateway.isConfigured()).thenReturn(true);
+        when(gateway.chat(any(AiChatScene.class), anyString(), anyString(), anyBoolean(), any()))
+                .thenThrow(new AiModelException(AiModelException.UNAVAILABLE, "服务不可用", true, null));
+
+        assertThatThrownBy(() -> service.extractTrialOne(
+                indicator(11L, "IMPL-A01", "项目总投资"), "材料片段", null, "提取项目总投资"))
+                .isInstanceOf(BizException.class)
+                .hasMessageContaining("试提取失败")
+                .hasMessageContaining("服务不可用");
     }
 
     @Test

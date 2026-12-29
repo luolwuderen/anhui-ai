@@ -17,6 +17,8 @@ public class BizIndicator {
     public static final String STATUS_DRAFT = "DRAFT";
     public static final String MODE_LLM = "LLM";
     public static final String MODE_SQL = "SQL";
+    /** 片段提取方式默认值：知识库检索 */
+    public static final String FRAGMENT_MODE_KB = "KB";
     public static final String CATEGORY_IMPL = "IMPL";
     public static final String CATEGORY_FIN = "FIN";
     public static final String CATEGORY_LAW = "LAW";

@@ -13,6 +13,7 @@ import cn.com.css.biz.service.AiPromptService;
 import cn.com.css.biz.service.IndicatorExtractService;
 import cn.com.css.biz.service.KbService;
 import cn.com.css.biz.service.KbVisibilityService;
+import cn.com.css.common.exception.BizException;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -57,21 +58,48 @@ public class IndicatorExtractServiceImpl implements IndicatorExtractService {
 
     @Override
     public Result extractOne(BizIndicator indicator, String contextText, Long projectId) {
-        return extractWithLimit(indicator, contextText, projectId, MAX_CONTEXT_CHARS);
+        return extractWithLimit(indicator, contextText, projectId, MAX_CONTEXT_CHARS, null);
     }
 
     @Override
     public Result extractTrialOne(BizIndicator indicator, String contextText, Long projectId) {
-        return extractWithLimit(indicator, contextText, projectId, TRIAL_CONTEXT_CHARS);
+        return extractTrialOne(indicator, contextText, projectId, null);
     }
 
-    private Result extractWithLimit(BizIndicator indicator, String contextText, Long projectId, int maxContextChars) {
+    /**
+     * 试提取专用：必须调用真实模型，未接入或调用失败时直接抛出业务异常，不做本地规则兜底。
+     */
+    @Override
+    public Result extractTrialOne(BizIndicator indicator, String contextText, Long projectId, String promptExtract) {
+        String context = resolveContext(indicator, contextText, projectId, TRIAL_CONTEXT_CHARS);
+        // 试提取不允许本地兜底，未接入模型时明确提示失败
+        if (!gateway.isConfigured()) {
+            throw new BizException("试提取失败：未接入模型通道，请先完成模型配置");
+        }
+        try {
+            return modelExtractOne(indicator, context, projectId, promptExtract);
+        } catch (AiModelException e) {
+            log.warn("试提取调用模型失败：indicator={} code={} 原因={}",
+                    safeCode(indicator), e.code(), e.getMessage());
+            throw new BizException("试提取失败：" + e.getMessage());
+        } catch (RuntimeException e) {
+            // 模型返回解析等非预期异常同样转为失败提示，避免前端误展示兜底结果
+            log.warn("试提取执行异常：indicator={} 原因={}", safeCode(indicator), e.getMessage());
+            throw new BizException("试提取失败，请稍后重试");
+        }
+    }
+
+    /**
+     * 按上下文长度上限执行单指标提取；promptExtract 非空时作为本次模型提取要求。
+     */
+    private Result extractWithLimit(BizIndicator indicator, String contextText, Long projectId,
+                                    int maxContextChars, String promptExtract) {
         String context = resolveContext(indicator, contextText, projectId, maxContextChars);
         if (!gateway.isConfigured()) {
             return localFallback(indicator, "未接入模型通道，按本地规则兜底，结果非真实提取");
         }
         try {
-            return modelExtractOne(indicator, context, projectId);
+            return modelExtractOne(indicator, context, projectId, promptExtract);
         } catch (AiModelException e) {
             log.warn("指标 {} 真实提取失败，降级本地兜底：code={} 原因={}",
                     safeCode(indicator), e.code(), e.getMessage());
@@ -128,12 +156,17 @@ public class IndicatorExtractServiceImpl implements IndicatorExtractService {
     // 真实模型提取
     // ------------------------------------------------------------------
 
-    private Result modelExtractOne(BizIndicator indicator, String context, Long projectId) {
+    /**
+     * 调用大模型执行单指标提取；试提取时优先使用页面当前输入的提取提示词。
+     */
+    private Result modelExtractOne(BizIndicator indicator, String context, Long projectId, String promptExtract) {
+        // 提取词优先取本次试提取传入的提示词，未传入时回退指标已保存配置
+        String requirement = hasText(promptExtract) ? promptExtract : indicator.getPromptExtract();
         String system = promptService.systemPrompt(AiPromptDefaults.SCENE_INDICATOR, BizAiPrompt.VARIANT_SINGLE);
         String user = promptService.userPrompt(AiPromptDefaults.SCENE_INDICATOR, BizAiPrompt.VARIANT_SINGLE,
                 Map.of("docName", blankToDash(indicator.getDocName()),
                         "indicator", blankToDash(indicator.getName()),
-                        "requirement", blankToDash(indicator.getPromptExtract()),
+                        "requirement", blankToDash(requirement),
                         "context", blankToDash(context)));
         AiChatResult chat = gateway.chat(AiChatScene.INDICATOR, system, user, false, projectId);
         JsonNode node = parse(chat.content());

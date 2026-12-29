@@ -1,10 +1,12 @@
 package cn.com.css.biz.controller;
 
 import cn.com.css.biz.dto.IndicatorGroupVO;
+import cn.com.css.biz.dto.IndicatorPromptPolishRequest;
 import cn.com.css.biz.dto.IndicatorTestRequest;
 import cn.com.css.biz.dto.IndicatorTestResultVO;
 import cn.com.css.biz.dto.IndicatorTreeVO;
 import cn.com.css.biz.entity.BizIndicator;
+import cn.com.css.biz.service.IndicatorPromptService;
 import cn.com.css.biz.service.IndicatorService;
 import cn.com.css.system.audit.annotation.AuditLog;
 import org.junit.jupiter.api.DisplayName;
@@ -28,6 +30,8 @@ class IndicatorControllerTest {
 
     @Mock
     private IndicatorService indicatorService;
+    @Mock
+    private IndicatorPromptService indicatorPromptService;
     @InjectMocks
     private IndicatorController controller;
 
@@ -67,12 +71,29 @@ class IndicatorControllerTest {
         MockMultipartFile file = new MockMultipartFile("file", "材料.txt", "text/plain", "内容".getBytes());
         IndicatorTestResultVO result = new IndicatorTestResultVO();
         result.setValue("测试项目");
-        when(indicatorService.testUpload(1L, file)).thenReturn(result);
+        when(indicatorService.testUpload(1L, file, "提取项目名称")).thenReturn(result);
 
-        assertThat(controller.testFile(1L, file).getData().getValue()).isEqualTo("测试项目");
+        assertThat(controller.testFile(1L, file, "提取项目名称").getData().getValue()).isEqualTo("测试项目");
 
-        Method method = IndicatorController.class.getMethod("testFile", Long.class, MultipartFile.class);
+        Method method = IndicatorController.class.getMethod("testFile",
+                Long.class, MultipartFile.class, String.class);
         assertThat(method.getAnnotation(PreAuthorize.class).value()).contains("indicator:test");
+        assertThat(method.getAnnotation(AuditLog.class)).isNotNull();
+    }
+
+    @Test
+    @DisplayName("AI 美化提示词接口委托服务并配置修改权限及审计日志")
+    void shouldDelegatePolishPrompt() throws Exception {
+        IndicatorPromptPolishRequest request = new IndicatorPromptPolishRequest();
+        request.setPromptExtract("提取项目名称");
+        when(indicatorPromptService.beautify(1L, request)).thenReturn("请提取实施方案中的项目名称");
+
+        assertThat(controller.polishPrompt(1L, request).getData())
+                .isEqualTo("请提取实施方案中的项目名称");
+
+        Method method = IndicatorController.class.getMethod("polishPrompt",
+                Long.class, IndicatorPromptPolishRequest.class);
+        assertThat(method.getAnnotation(PreAuthorize.class).value()).contains("indicator:update");
         assertThat(method.getAnnotation(AuditLog.class)).isNotNull();
     }
 

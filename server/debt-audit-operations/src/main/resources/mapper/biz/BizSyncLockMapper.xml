@@ -1,12 +1,27 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
 <mapper namespace="cn.com.css.biz.mapper.BizSyncLockMapper">
+    <!-- 达梦不支持 on duplicate key update，使用 MERGE INTO 保持相同的抢锁/过期接管语义 -->
     <insert id="acquire">
-        insert into biz_sync_lock (biz_type, locked_at, locked_by)
-        values (#{bizType}, #{now}, #{owner})
-        on duplicate key update
-            locked_by = if(locked_at is null or locked_at &lt; #{expireBefore}, #{owner}, locked_by),
-            locked_at = if(locked_at is null or locked_at &lt; #{expireBefore}, #{now}, locked_at)
+        <choose>
+            <when test="_databaseId == 'dm'">
+                merge into biz_sync_lock t
+                using (select #{bizType} as biz_type from dual) s
+                on (t.biz_type = s.biz_type)
+                when matched then update set
+                    t.locked_by = case when t.locked_at is null or t.locked_at &lt; #{expireBefore} then #{owner} else t.locked_by end,
+                    t.locked_at = case when t.locked_at is null or t.locked_at &lt; #{expireBefore} then #{now} else t.locked_at end
+                when not matched then insert (biz_type, locked_at, locked_by)
+                    values (#{bizType}, #{now}, #{owner})
+            </when>
+            <otherwise>
+                insert into biz_sync_lock (biz_type, locked_at, locked_by)
+                values (#{bizType}, #{now}, #{owner})
+                on duplicate key update
+                    locked_by = if(locked_at is null or locked_at &lt; #{expireBefore}, #{owner}, locked_by),
+                    locked_at = if(locked_at is null or locked_at &lt; #{expireBefore}, #{now}, locked_at)
+            </otherwise>
+        </choose>
     </insert>
 
     <update id="release">

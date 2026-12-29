@@ -51,6 +51,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 
@@ -103,6 +104,7 @@ public class IndicatorServiceImpl implements IndicatorService {
                 if (!group.getId().equals(item.getParentId())) {
                     continue;
                 }
+                // 关键字只匹配二级指标名称，不匹配分类名称、编码或备注
                 if (hasText(keyword) && !fuzzyMatch(item, keyword.trim())) {
                     continue;
                 }
@@ -171,7 +173,9 @@ public class IndicatorServiceImpl implements IndicatorService {
         indicator.setDocName(parent.getDocName());
         indicator.setExtractMode(hasText(request.getExtractMode()) ? request.getExtractMode() : null);
         indicator.setStatus(hasText(request.getStatus()) ? request.getStatus() : BizIndicator.STATUS_DRAFT);
-        indicator.setFragmentMode(hasText(request.getFragmentMode()) ? request.getFragmentMode() : "KB");
+        // 片段提取方式未传时默认使用知识库检索
+        indicator.setFragmentMode(hasText(request.getFragmentMode())
+                ? request.getFragmentMode() : BizIndicator.FRAGMENT_MODE_KB);
         indicator.setReferenced(0);
         indicator.setSortNo(nextSortNo(parent.getId()));
         indicator.setRemark(request.getRemark());
@@ -240,7 +244,9 @@ public class IndicatorServiceImpl implements IndicatorService {
         }
         indicator.setExtractMode(request.getExtractMode());
         indicator.setStatus(hasText(request.getStatus()) ? request.getStatus() : indicator.getStatus());
-        indicator.setFragmentMode(request.getFragmentMode());
+        // 片段提取方式缺省时回落到知识库检索，避免保存后配置为空
+        indicator.setFragmentMode(hasText(request.getFragmentMode())
+                ? request.getFragmentMode() : BizIndicator.FRAGMENT_MODE_KB);
         indicator.setPromptSegment(request.getPromptSegment());
         indicator.setPromptExtract(request.getPromptExtract());
         indicator.setFieldName(request.getFieldName());
@@ -619,18 +625,29 @@ public class IndicatorServiceImpl implements IndicatorService {
 
     @Override
     public IndicatorTestResultVO testUpload(Long id, MultipartFile file) {
+        // 兼容旧调用：未传入提取提示词时沿用指标已保存的配置
+        return testUpload(id, file, null);
+    }
+
+    @Override
+    public IndicatorTestResultVO testUpload(Long id, MultipartFile file, String promptExtract) {
         BizIndicator indicator = get(id);
         if (!hasText(indicator.getExtractMode())) {
             throw new BizException("请先选择提取方式");
         }
+        // 试提取仅支持大模型提取；SQL 指标直接走取数，不需要上传材料
         if (BizIndicator.MODE_SQL.equals(indicator.getExtractMode())) {
             throw new BizException("SQL 提取方式直接执行取数，无需上传材料");
+        }
+        if (!BizIndicator.MODE_LLM.equals(indicator.getExtractMode())) {
+            throw new BizException("仅大模型提取方式支持上传材料试提取");
         }
 
         long started = System.currentTimeMillis();
         IndicatorTrialFileParser.ParsedMaterial material = trialFileParser.parse(file);
+        // 优先使用页面当前填写的 AI 指标提取提示词作为提取词，未保存的修改也能生效
         IndicatorExtractService.Result extracted =
-                extractService.extractTrialOne(indicator, material.text(), null);
+                extractService.extractTrialOne(indicator, material.text(), null, promptExtract);
 
         IndicatorTestResultVO result = new IndicatorTestResultVO();
         applyExtractResult(result, extracted);
@@ -674,6 +691,10 @@ public class IndicatorServiceImpl implements IndicatorService {
         }
         if (BizIndicator.MODE_LLM.equals(indicator.getExtractMode())) {
             indicator.setApiKeyType("按所选模型服务配置");
+            // 大模型提取未指定片段提取方式时默认按知识库检索
+            if (!hasText(indicator.getFragmentMode())) {
+                indicator.setFragmentMode(BizIndicator.FRAGMENT_MODE_KB);
+            }
             if (!hasText(indicator.getPromptSegment())) {
                 indicator.setPromptSegment(segmentPrompt(indicator));
             }
@@ -892,26 +913,19 @@ public class IndicatorServiceImpl implements IndicatorService {
     }
 
     private boolean fuzzyMatch(BizIndicator item, String keyword) {
-        return fuzzy(item.getName(), keyword)
-                || fuzzy(item.getCode(), keyword)
-                || fuzzy(item.getRemark(), keyword)
-                || fuzzy(item.getShortCode(), keyword);
+        // 只搜索指标名称
+        return fuzzy(item.getName(), keyword);
     }
 
     /**
-     * 子序列模糊匹配：关键字字符按顺序出现即命中，如「项投」命中「项目总投资」。
+     * 模糊匹配：关键字需在原文中连续出现（忽略大小写），
+     * 避免「项目名称」误命中「项目单位名称」这类非连续包含项。
      */
     private boolean fuzzy(String source, String keyword) {
         if (!hasText(source) || !hasText(keyword)) {
             return false;
         }
-        int index = 0;
-        for (int i = 0; i < source.length() && index < keyword.length(); i++) {
-            if (source.charAt(i) == keyword.charAt(index)) {
-                index++;
-            }
-        }
-        return index >= keyword.length();
+        return source.toLowerCase(Locale.ROOT).contains(keyword.toLowerCase(Locale.ROOT));
     }
 
     private String fixDoc(String text, String oldDoc, String newDoc) {

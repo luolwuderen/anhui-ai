@@ -67,25 +67,57 @@ class IndicatorServiceTest {
     @Test
     @DisplayName("指标树按分类过滤并统计启用停用草稿数量")
     void shouldBuildTreeWithStats() {
+        BizIndicator impl = category(1L, "IMPL", "实施方案指标");
+        // 分类说明含「项目」，不应触发整组命中
+        impl.setRemark("从项目实施方案中提取的要素指标");
+        BizIndicator fin = category(2L, "FIN", "财评报告指标");
         when(indicatorMapper.selectList(any())).thenReturn(List.of(
-                category(1L, "IMPL", "实施方案指标"),
-                category(2L, "FIN", "财评报告指标"),
+                impl,
+                fin,
                 item(11L, 1L, "IMPL-A01", "项目名称", "ENABLED"),
                 item(12L, 1L, "IMPL-A04", "项目总投资", "DRAFT"),
+                item(13L, 1L, "IMPL-A05", "项目单位名称", "ENABLED"),
                 item(21L, 2L, "FIN-B10", "本息覆盖倍数", "DISABLED")
         ));
 
         IndicatorTreeVO all = service.tree(null, null);
         assertThat(all.getGroups()).hasSize(2);
-        assertThat(all.getTotal()).isEqualTo(3);
-        assertThat(all.getEnabled()).isEqualTo(1);
+        assertThat(all.getTotal()).isEqualTo(4);
+        assertThat(all.getEnabled()).isEqualTo(2);
         assertThat(all.getDisabled()).isEqualTo(1);
         assertThat(all.getDraft()).isEqualTo(1);
 
-        IndicatorTreeVO filtered = service.tree("IMPL", "项投");
+        // 连续包含匹配：搜索「项目名称」只命中同名指标，不误命中「项目单位名称」
+        IndicatorTreeVO byName = service.tree(null, "项目名称");
+        assertThat(byName.getHit()).isEqualTo(1);
+        assertThat(byName.getGroups().get(0).getItems().get(0).getName()).isEqualTo("项目名称");
+
+        // 分类说明含「项目」时也不整组命中，只返回名称包含「项目」的指标
+        IndicatorTreeVO byProject = service.tree(null, "项目");
+        assertThat(byProject.getGroups()).hasSize(1);
+        assertThat(byProject.getHit()).isEqualTo(3);
+        assertThat(byProject.getGroups().get(0).getItems())
+                .extracting(BizIndicator::getName)
+                .doesNotContain("本息覆盖倍数");
+
+        IndicatorTreeVO filtered = service.tree("IMPL", "项目总");
         assertThat(filtered.getGroups()).hasSize(1);
         assertThat(filtered.getHit()).isEqualTo(1);
         assertThat(filtered.getGroups().get(0).getItems().get(0).getName()).isEqualTo("项目总投资");
+
+        // 关键字只匹配二级指标名称，搜索一级分类名称不返回指标
+        IndicatorTreeVO byCategoryKeyword = service.tree(null, "实施方案");
+        assertThat(byCategoryKeyword.getGroups()).isEmpty();
+        assertThat(byCategoryKeyword.getHit()).isZero();
+
+        // 按分类筛选时仍返回该分类下全部二级指标
+        IndicatorTreeVO byCategoryFilter = service.tree("IMPL", null);
+        assertThat(byCategoryFilter.getGroups()).hasSize(1);
+        assertThat(byCategoryFilter.getHit()).isEqualTo(3);
+
+        // 编码不参与关键字搜索
+        IndicatorTreeVO byCode = service.tree(null, "IMPL-A01");
+        assertThat(byCode.getGroups()).isEmpty();
     }
 
     @Test
@@ -326,18 +358,37 @@ class IndicatorServiceTest {
         extracted.setSourceFragment("项目名称：XX水库工程项目");
         extracted.setConfidence(new java.math.BigDecimal("0.8800"));
         extracted.setMessage("真实提取完成");
-        when(extractService.extractTrialOne(eq(indicator), any(), isNull())).thenReturn(extracted);
+        when(extractService.extractTrialOne(eq(indicator), any(), isNull(), eq("提取项目名称"))).thenReturn(extracted);
 
         MockMultipartFile file = new MockMultipartFile(
                 "file", "本地材料.txt", "text/plain", "项目名称：XX水库工程项目".getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
-        IndicatorTestResultVO result = service.testUpload(12L, file);
+        IndicatorTestResultVO result = service.testUpload(12L, file, "提取项目名称");
 
         assertThat(result.getValue()).isEqualTo("XX水库工程项目");
         assertThat(result.getSourceDoc()).isEqualTo("本地材料.txt");
         assertThat(result.getMessage()).contains("本地上传材料已解析").contains("试提取不写入");
+        // 页面输入的 AI 指标提取提示词作为本次提取词透传给提取服务
         verify(extractService).extractTrialOne(
-                eq(indicator), org.mockito.ArgumentMatchers.contains("XX水库工程"), isNull());
+                eq(indicator), org.mockito.ArgumentMatchers.contains("XX水库工程"), isNull(), eq("提取项目名称"));
+    }
+
+    @Test
+    @DisplayName("保存配置未指定片段提取方式时默认知识库检索")
+    void shouldDefaultFragmentModeToKbOnUpdate() {
+        BizIndicator indicator = item(14L, 1L, "IMPL-A06", "本年度申请发行债券金额", "ENABLED");
+        when(indicatorMapper.selectById(14L)).thenReturn(indicator);
+        when(indicatorMapper.selectCount(any())).thenReturn(0L);
+        IndicatorSaveRequest request = new IndicatorSaveRequest();
+        request.setName("本年度申请发行债券金额");
+        request.setExtractMode("LLM");
+        request.setStatus("ENABLED");
+        request.setPromptExtract("提取本年度申请发行债券金额");
+
+        service.update(14L, request, "李晨霞");
+
+        assertThat(indicator.getFragmentMode()).isEqualTo(BizIndicator.FRAGMENT_MODE_KB);
+        verify(indicatorMapper).updateById(indicator);
     }
 
     @Test
@@ -352,7 +403,7 @@ class IndicatorServiceTest {
         assertThatThrownBy(() -> service.testUpload(13L, file))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("SQL");
-        verify(extractService, never()).extractTrialOne(any(), any(), any());
+        verify(extractService, never()).extractTrialOne(any(), any(), any(), any());
     }
 
     private MockMultipartFile workbook() throws Exception {
