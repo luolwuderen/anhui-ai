@@ -22,15 +22,30 @@ public record DifyConfig(
         String proxyTarget,
         boolean proxyStripPrefix,
         String toolToken,
-        String toolTokenPrevious) {
+        String toolTokenPrevious,
+        boolean toolWriteEnabled,
+        String toolOperator) {
 
-    /** 兼容既有测试与手工构造：不配置轮换期旧令牌。 */
+    /** 默认写回操作人：Dify 侧没有登录用户，写入留痕统一记为该名称。 */
+    public static final String DEFAULT_TOOL_OPERATOR = "Dify 工作流";
+
+    /** 兼容既有测试与手工构造：不配置轮换期旧令牌，写回默认关闭。 */
     public DifyConfig(boolean enabled, String consoleBaseUrl, String apiBaseUrl,
                       String appId, String apiKey, String user, int timeoutSeconds,
                       boolean proxyEnabled, String proxyTarget, boolean proxyStripPrefix,
                       String toolToken) {
         this(enabled, consoleBaseUrl, apiBaseUrl, appId, apiKey, user, timeoutSeconds,
-                proxyEnabled, proxyTarget, proxyStripPrefix, toolToken, "");
+                proxyEnabled, proxyTarget, proxyStripPrefix, toolToken, "", false, DEFAULT_TOOL_OPERATOR);
+    }
+
+    /** 兼容令牌轮换期的构造：写回默认关闭。 */
+    public DifyConfig(boolean enabled, String consoleBaseUrl, String apiBaseUrl,
+                      String appId, String apiKey, String user, int timeoutSeconds,
+                      boolean proxyEnabled, String proxyTarget, boolean proxyStripPrefix,
+                      String toolToken, String toolTokenPrevious) {
+        this(enabled, consoleBaseUrl, apiBaseUrl, appId, apiKey, user, timeoutSeconds,
+                proxyEnabled, proxyTarget, proxyStripPrefix, toolToken, toolTokenPrevious,
+                false, DEFAULT_TOOL_OPERATOR);
     }
 
     /** 当前令牌 + 轮换过渡期内仍允许的上一版令牌。 */
@@ -81,7 +96,8 @@ public record DifyConfig(
     public DifyConfig withAppCredential(String targetAppId, String targetApiKey) {
         return new DifyConfig(
                 enabled, consoleBaseUrl, apiBaseUrl, targetAppId, targetApiKey, user, timeoutSeconds,
-                proxyEnabled, proxyTarget, proxyStripPrefix, toolToken, toolTokenPrevious);
+                proxyEnabled, proxyTarget, proxyStripPrefix, toolToken, toolTokenPrevious,
+                toolWriteEnabled, toolOperator);
     }
 
     /** 代理转发目标：优先 dify.proxy.target，未填写时回落控制台地址；未开启代理返回空串。 */
@@ -96,6 +112,16 @@ public record DifyConfig(
     /** 工具接口是否可用：配置了令牌才能让 Dify 自定义工具回调本系统。 */
     public boolean toolEnabled() {
         return notBlank(toolToken);
+    }
+
+    /** 写回是否开放：默认关闭，需显式把 dify.tool.write.enabled 置为 true。 */
+    public boolean writeEnabled() {
+        return toolEnabled() && toolWriteEnabled;
+    }
+
+    /** 写回留痕的操作人名称，空值回落默认值。 */
+    public String writeOperator() {
+        return notBlank(toolOperator) ? toolOperator.trim() : DEFAULT_TOOL_OPERATOR;
     }
 
     /** 接口地址规整：去掉尾部斜杠，兼容填写 {@code http://host/v1/} 的写法。 */

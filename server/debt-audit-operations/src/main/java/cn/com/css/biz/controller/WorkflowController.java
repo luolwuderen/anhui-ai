@@ -3,6 +3,7 @@ package cn.com.css.biz.controller;
 import cn.com.css.biz.dto.WorkflowDebugNodeRequest;
 import cn.com.css.biz.dto.WorkflowDebugResumeRequest;
 import cn.com.css.biz.dto.WorkflowDebugRunRequest;
+import cn.com.css.biz.dto.WorkflowDifyAppVO;
 import cn.com.css.biz.dto.WorkflowDifyBindRequest;
 import cn.com.css.biz.dto.WorkflowDifyBindingVO;
 import cn.com.css.biz.dto.WorkflowModeRequest;
@@ -126,6 +127,13 @@ public class WorkflowController {
     @PreAuthorize("hasAuthority('workflow:design')")
     public Result<WorkflowDifyBindingVO> difyBinding(@PathVariable Long id) {
         return Result.ok(difyBindingService.getBinding(id));
+    }
+
+    /** Dify 控制台已有的工作流应用清单：供「从工作流应用选择」直接绑定，不返回任何密钥。 */
+    @GetMapping("/dify/apps")
+    @PreAuthorize("hasAuthority('workflow:design')")
+    public Result<List<WorkflowDifyAppVO>> difyApps() {
+        return Result.ok(difyBindingService.listDifyApps());
     }
 
     /** 自动创建或绑定独立 Dify Workflow App，并保存该应用的 Service API Key。 */

@@ -118,6 +118,8 @@ bash deploy/dify/e2e-verify.sh
 | `dify.proxy.strip-prefix` | SWITCH | false | 转发时是否去掉 `/dify` 前缀；仅当 Dify Web 未按子路径构建时开启 |
 | `dify.tool.token` | TEXT | 空 | Dify 自定义工具回调本系统的静态令牌；留空表示关闭工具接口（环境变量 `DIFY_TOOL_TOKEN` 可覆盖） |
 | `dify.tool.token.previous` | TEXT | 空（V91 新增） | 令牌轮换窗口期内允许的上一版令牌；当前令牌与旧令牌均通过常量时间比较，轮换完成后必须清空（环境变量 `DIFY_TOOL_TOKEN_PREVIOUS` 可覆盖） |
+| `dify.tool.write.enabled` | BOOL | false（V127 新增） | 写回总开关：关闭时 3 个写接口一律返回 503，仅只读工具可用；开启后工作流才能写回指标值与 AI 审核结论（环境变量 `DIFY_TOOL_WRITE_ENABLED` 可覆盖） |
+| `dify.tool.operator` | TEXT | `Dify 工作流`（V127 新增） | 写回留痕的操作人名称（Dify 侧无登录用户），空值回落默认值；只进日志与审计，不写人工确认字段（环境变量 `DIFY_TOOL_OPERATOR` 可覆盖） |
 
 ### 4.2 免登录嵌入参数（V90 落库）
 
@@ -159,7 +161,7 @@ bash deploy/dify/e2e-verify.sh
 | `dify/DifyToolAccessFilter` | 仅作用于 `/api/dify/tools/**`：按直连来源 IP 固定窗口限流（默认 600 次/分钟，可由 `DIFY_TOOL_RATE_LIMIT_PER_MINUTE` 调整），请求结束写 `Dify工具接口` 审计（含 401/429/503、耗时、`reason=RATE_LIMITED` 与来源 IP） |
 | `dify/DifyWorkflowClient` | JDK `HttpClient` 调 `POST /v1/workflows/run`、`GET /v1/parameters`；区分 401/403、404、非 2xx、超时、不可达 |
 | `dify/DifyConsoleProxyController` | `/dify/**` 同源反向代理：路径/查询串/Cookie 透传、逐块 flush（兼容 SSE）、剥离 `X-Frame-Options` 与 `Set-Cookie Domain`、Location 改写同源、未就绪返回 502 |
-| `dify/DifyToolController` | `/api/dify/tools/**` 三个只读工具 + `openapi.json`，`X-Dify-Tool-Token`/Bearer 令牌鉴权 |
+| `dify/DifyToolController` | `/api/dify/tools/**` 16 个只读工具 + `openapi.json`，`X-Dify-Tool-Token`/Bearer 令牌鉴权 |
 | `workflow/node/DifyWorkflowNodeHandler` | 节点类型 `dify`：输入模板占位符替换、固定字段透传、未配置降级、运行失败抛出 |
 | `service/DifyWorkflowService` + `impl` | 配置视图、连通性探测、试运行（先落 RUNNING 再按响应更新）、运行列表与详情 |
 | `controller/DifyWorkflowController` | `/api/dify/**` 五个接口 |
@@ -180,17 +182,32 @@ bash deploy/dify/e2e-verify.sh
 
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
-| GET | `/api/dify/tools/openapi.json` | 可直接被 Dify「自定义工具」导入的 OpenAPI 3 描述（`servers` 取当前访问地址，7 个工具） |
+| GET | `/api/dify/tools/openapi.json` | 可直接被 Dify「自定义工具」导入的 OpenAPI 3 描述（`servers` 取当前访问地址，**20 个工具**，版本 1.5.0） |
 | GET | `/api/dify/tools/projects?keyword=&page=&size=` | 项目查询，返回分页项目基础信息 |
 | GET | `/api/dify/tools/projects/{projectId}` | 项目详情：基本信息、投资/申报金额、建设情况与附件数 |
+| GET | `/api/dify/tools/projects/{projectId}/archive` | 项目档案明细：审批、收入、申报、档案记录、附件清单（超 200 条截断并标记） |
+| GET | `/api/dify/tools/project-archive?projectId=` | 项目档案明细的查询参数版：Dify 首个节点可直接在 PARAMS 里动态传 `projectId`，无需改 URL 路径 |
 | GET | `/api/dify/tools/projects/{projectId}/materials` | 项目申报材料清单：必传/已上传标记、是否补齐 |
 | GET | `/api/dify/tools/projects/{projectId}/indicators` | 项目指标值与缺失原因，最多 200 条 |
+| GET | `/api/dify/tools/projects/{projectId}/parsed-files` | 项目资料库解析文本摘要与解析任务状态 |
 | GET | `/api/dify/tools/rules?keyword=&status=` | 规则目录（分组平铺）：编码、分级、分析类型、版本、状态 |
+| GET | `/api/dify/tools/rules/{ruleId}` | 规则详情：表达式、提示词、用例数、印章/OCR 条目数 |
 | GET | `/api/dify/tools/indicators?keyword=&category=` | 指标定义：口径、抽取方式、来源文档、启停状态 |
+| GET | `/api/dify/tools/indicators/{indicatorId}` | 指标详情：抽取/切分方式、字段名、来源文档与提示词 |
+| GET | `/api/dify/tools/tasks?keyword=&publishStatus=&page=&size=` | 任务清单分页：批次、发布/执行状态、项目数 |
+| GET | `/api/dify/tools/tasks/{taskId}` | 任务详情：基础信息与分配项目编号（超 200 条截断） |
+| GET | `/api/dify/tools/task-runs/{runId}` | 执行轮次明细：轮次统计与各项目执行、风险、复核状态 |
+| GET | `/api/dify/tools/reviews/projects/{runProjectId}` | 复核明细：审核项结论、依据、定位与人工确认状态 |
+| GET | `/api/dify/tools/reports/{reportId}?contentChars=` | 报告详情：结论、审核项与正文摘要（正文截断，不含 PDF） |
 | GET | `/api/dify/tools/kb/search?query=&libId=&topK=` | 知识库混合检索，`topK` 夹取 1—20 |
+| POST | `/api/dify/tools/projects/{projectId}/indicator-values` | 指标值写回：按「项目 + 指标编码」覆盖最新一条，人工修正值跳过；需开启 `dify.tool.write.enabled` |
+| POST | `/api/dify/tools/reviews/projects/{runProjectId}/items/{itemId}/conclusion` | 单条审核项 AI 结论写回：只写结论/依据/提示/定位/风险等级，不碰人工确认字段 |
+| POST | `/api/dify/tools/reviews/projects/{runProjectId}/conclusions` | 批量审核结论写回：同一复核项目多条审核项，项目已复核完成时拒绝 |
 | ALL | `/dify/**` | 编排页同源代理 |
 
-工具接口未配置 `dify.tool.token`（且 `DIFY_TOOL_TOKEN` 为空）返回 503；缺少令牌返回 401 `缺少工具令牌`，令牌不符返回 401 `工具令牌无效`；超过来源 IP 限流返回 429。令牌比较使用 `MessageDigest.isEqual` 常量时间比较，接受当前令牌与轮换期旧令牌；接口本身只读业务数据、不返回令牌明文。每次工具调用（含失败与限流）由 `DifyToolAccessFilter` 写审计。
+工具接口未配置 `dify.tool.token`（且 `DIFY_TOOL_TOKEN` 为空）返回 503；缺少令牌返回 401 `缺少工具令牌`，令牌不符返回 401 `工具令牌无效`；超过来源 IP 限流返回 429。令牌比较使用 `MessageDigest.isEqual` 常量时间比较，接受当前令牌与轮换期旧令牌；只读接口不修改业务数据、不返回令牌明文；写回接口在令牌校验之后再校验 `dify.tool.write.enabled`，未开启返回 503，参数错误 400、对象不存在 404。每次工具调用（含失败与限流）由 `DifyToolAccessFilter` 写审计。
+
+写回边界（V127）：指标值按「项目 + 指标编码」覆盖最新一条，`corrected=1` 且已有值的人工修正值不会被覆盖；审核结论只写 `conclusion/basis/hint/summary/locationFile/locationField/riskLevel`，`confirm_*` 与 `review_status` 只能由复核页写入，项目已 `DONE` 时拒绝。因此写回不会替代人工复核，也不会推进省地流转。
 
 ## 6. 前端交付
 

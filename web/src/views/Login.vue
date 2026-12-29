@@ -90,7 +90,7 @@
 
     <div class="lg-copy" :style="{ zoom: screenScale }">
       <i class="lg-copy-line"></i>
-      <span>建设单位<b>安徽省财政厅</b></span>
+      <span>建设单位<i class="lg-copy-sep"></i><b>安徽省财政厅</b></span>
       <i class="lg-copy-line"></i>
     </div>
 
@@ -426,10 +426,10 @@ onBeforeUnmount(() => {
 }
 .lg-brand h1 {
   margin: 0;
-  font-size: clamp(24px, 2.05vw, 38px);
+  font-size: clamp(22px, 1.79vw, 34px);
   line-height: 1.2;
   font-weight: 800;
-  letter-spacing: 2px;
+  letter-spacing: 1.5px;
   color: var(--lg-blue-deep);
   white-space: nowrap;
   text-shadow: 0 1px 0 rgba(255, 255, 255, 0.35);
@@ -442,7 +442,7 @@ onBeforeUnmount(() => {
 /* ===== 登录卡 ===== */
 .lg-card {
   position: absolute;
-  right: 5.52%;
+  right: 5.2%;
   top: 50%;
   transform: translateY(-50%);
   z-index: 2;
@@ -492,17 +492,17 @@ onBeforeUnmount(() => {
 .lg-title-row {
   display: flex;
   align-items: center;
-  gap: 11px;
+  gap: 12px;
 }
 .lg-title-mark {
-  width: 5px;
-  height: 24px;
-  border-radius: 4px;
+  width: 6px;
+  height: 26px;
+  border-radius: 3px;
   background: linear-gradient(180deg, #2fa0d8, #127cbb);
 }
 .lg-title-row h2 {
   margin: 0;
-  font-size: 26px;
+  font-size: 27px;
   line-height: 1.25;
   font-weight: 800;
   letter-spacing: 2px;
@@ -511,8 +511,8 @@ onBeforeUnmount(() => {
 
 .lg-err {
   min-height: 20px;
-  margin-top: 6px;
-  font-size: 12.5px;
+  margin-top: 2px;
+  font-size: 13px;
   line-height: 20px;
   color: #d94848;
   opacity: 0;
@@ -530,7 +530,7 @@ onBeforeUnmount(() => {
   margin-bottom: 9px;
   font-size: 14px;
   line-height: 1.2;
-  color: #667789;
+  color: #6a7c8e;
   letter-spacing: 1px;
 }
 .lg-input {
@@ -540,28 +540,28 @@ onBeforeUnmount(() => {
 }
 .lg-ic {
   position: absolute;
-  left: 15px;
-  width: 18px;
-  height: 18px;
+  left: 16px;
+  width: 20px;
+  height: 20px;
   color: #9aaabe;
   pointer-events: none;
 }
 .lg-input input {
   width: 100%;
-  height: 47px;
-  padding: 0 42px 0 42px;
+  height: 52px;
+  padding: 0 44px 0 44px;
   border: 1px solid #dce7f0;
   border-radius: 10px;
   background: #f2f9ff;
   color: #1f2d3d;
-  font-size: 15px;
+  font-size: 17px;
   outline: none;
   transition: border-color 0.18s, background 0.18s, box-shadow 0.18s;
   box-sizing: border-box;
 }
 .lg-input input::placeholder {
   color: #a9b8c6;
-  font-size: 14px;
+  font-size: 15.5px;
 }
 .lg-input input:focus {
   border-color: #2b97d4;
@@ -643,8 +643,8 @@ onBeforeUnmount(() => {
 }
 .lg-eye {
   position: absolute;
-  right: 16px;
-  font-size: 14px;
+  right: 18px;
+  font-size: 15px;
   color: #8497a8;
   cursor: pointer;
   user-select: none;
@@ -656,17 +656,17 @@ onBeforeUnmount(() => {
 
 .lg-row {
   display: flex;
-  gap: 14px;
+  gap: 16px;
   align-items: stretch;
 }
 .lg-row .lg-input input {
   padding-right: 14px;
 }
 .lg-code-img {
-  width: 118px;
-  height: 47px;
+  width: 124px;
+  height: 52px;
   flex: none;
-  border-radius: 11px;
+  border-radius: 10px;
   border: 1px solid #dce7f0;
   cursor: pointer;
   object-fit: contain;
@@ -683,15 +683,15 @@ onBeforeUnmount(() => {
 .lg-btn {
   margin-top: 22px;
   width: 100%;
-  height: 50px;
+  height: 61px;
   border: none;
-  border-radius: 11px;
+  border-radius: 10px;
   background: linear-gradient(90deg, #2f9fd7 0%, #1a8ccb 52%, #127cbb 100%);
   color: #fff;
-  font-size: 18px;
+  font-size: 22px;
   font-weight: 700;
-  letter-spacing: 10px;
-  text-indent: 10px;
+  letter-spacing: 12px;
+  text-indent: 12px;
   cursor: pointer;
   box-shadow: 0 12px 24px rgba(18, 124, 187, 0.28);
   transition: transform 0.15s, box-shadow 0.15s, filter 0.15s;
@@ -714,19 +714,19 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 14px;
+  font-size: 15.5px;
   color: #758696;
 }
 .lg-foot label {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 9px;
   cursor: pointer;
   user-select: none;
 }
 .lg-foot input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
+  width: 17px;
+  height: 17px;
   margin: 0;
   accent-color: var(--lg-blue);
   cursor: pointer;
@@ -746,19 +746,27 @@ onBeforeUnmount(() => {
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 20px;
+  bottom: 16px;
   z-index: 2;
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 18px;
-  font-size: 14px;
-  letter-spacing: 1px;
+  gap: 20px;
+  font-size: 19px;
+  letter-spacing: 3px;
   color: #6e8496;
   pointer-events: none;
 }
+.lg-copy-sep {
+  display: inline-block;
+  width: 1px;
+  height: 16px;
+  margin: 0 14px;
+  vertical-align: -2px;
+  background: rgba(110, 132, 150, 0.45);
+}
 .lg-copy b {
-  margin-left: 10px;
+  margin-left: 0;
   font-weight: 700;
   color: #33556e;
 }
@@ -775,22 +783,33 @@ onBeforeUnmount(() => {
 /* ===== 响应式 ===== */
 @media (max-width: 1180px) {
   .lg-card {
-    width: 420px;
+    width: 400px;
     right: 4%;
+    min-height: 0;
   }
   .lg-illu {
     display: none;
   }
   .lg-card-in {
-    padding: 26px 34px 22px;
+    padding: 28px 30px 24px;
   }
 }
 
 @media (max-height: 720px) and (min-width: 861px) {
   .lg-card {
     height: auto;
+    min-height: 0;
     max-height: calc(100vh - 32px);
     overflow-y: auto;
+  }
+  .lg-card-in {
+    padding: 24px 32px 20px;
+  }
+  .lg-title-row h2 {
+    font-size: 24px;
+  }
+  .lg-title-mark {
+    height: 22px;
   }
   .lg-field {
     margin-top: 10px;
@@ -799,14 +818,24 @@ onBeforeUnmount(() => {
     height: 46px;
   }
   .lg-code-img {
-    height: 46px;
+    height: 43px;
+    width: 108px;
   }
   .lg-btn {
-    height: 48px;
-    margin-top: 14px;
+    height: 46px;
+    margin-top: 13px;
+    font-size: 17px;
+    letter-spacing: 8px;
+    text-indent: 8px;
   }
   .lg-foot {
     margin-top: 16px;
+    padding-top: 0;
+    font-size: 13.5px;
+  }
+  .lg-foot input[type="checkbox"] {
+    width: 15px;
+    height: 15px;
   }
 }
 

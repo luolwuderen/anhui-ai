@@ -13,7 +13,9 @@ import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -72,7 +74,34 @@ public class DifyAppProvisionClient {
         return token;
     }
 
+    /**
+     * 控制台已有的工作流应用：用于把在 Dify/熵舟侧建好的应用直接接进本系统流程台账，
+     * 免去手工抄写应用 ID 与 API Key。
+     */
+    public List<ConsoleApp> listWorkflowApps() {
+        JsonNode response = callConsole("GET", "/console/api/apps?page=1&limit=100", null, true);
+        List<ConsoleApp> apps = new ArrayList<>();
+        JsonNode data = response.path("data");
+        if (!data.isArray()) {
+            return apps;
+        }
+        for (JsonNode item : data) {
+            String mode = text(item, "mode");
+            String appId = text(item, "id");
+            if (appId.isBlank() || !"workflow".equalsIgnoreCase(mode)) {
+                continue;
+            }
+            apps.add(new ConsoleApp(appId, text(item, "name"), text(item, "description"), mode,
+                    item.path("updated_at").asLong(0)));
+        }
+        return apps;
+    }
+
     private JsonNode postConsole(String path, Object body, boolean retryOnUnauthorized) {
+        return callConsole("POST", path, body, retryOnUnauthorized);
+    }
+
+    private JsonNode callConsole(String method, String path, Object body, boolean retryOnUnauthorized) {
         DifyConfig config = configProvider.current();
         if (!config.enabled()) {
             throw new BizException("Dify 未启用（dify.enabled=false），无法创建或绑定 Dify 应用");
@@ -87,22 +116,29 @@ public class DifyAppProvisionClient {
                     + "或改为手动绑定已有应用 ID 与 API Key");
         }
         String csrf = consoleSession.csrfToken(config);
-        String payload;
-        try {
-            payload = objectMapper.writeValueAsString(body);
-        } catch (Exception e) {
-            throw new BizException("Dify 开通请求序列化失败：" + e.getMessage());
+        String payload = null;
+        if (body != null) {
+            try {
+                payload = objectMapper.writeValueAsString(body);
+            } catch (Exception e) {
+                throw new BizException("Dify 开通请求序列化失败：" + e.getMessage());
+            }
         }
 
         try {
-            HttpRequest request = HttpRequest.newBuilder(URI.create(root + path))
+            HttpRequest.Builder builder = HttpRequest.newBuilder(URI.create(root + path))
                     .timeout(Duration.ofSeconds(Math.max(10, config.timeoutSeconds())))
-                    .header("Content-Type", "application/json")
                     .header("Accept", "application/json")
                     .header("Cookie", cookie)
-                    .header("X-CSRF-Token", csrf == null ? "" : csrf)
-                    .POST(HttpRequest.BodyPublishers.ofString(payload, StandardCharsets.UTF_8))
-                    .build();
+                    .header("X-CSRF-Token", csrf == null ? "" : csrf);
+            if ("GET".equals(method)) {
+                builder.GET();
+            } else {
+                builder.header("Content-Type", "application/json")
+                        .POST(HttpRequest.BodyPublishers.ofString(payload == null ? "{}" : payload,
+                                StandardCharsets.UTF_8));
+            }
+            HttpRequest request = builder.build();
             HttpResponse<String> response = httpClient.send(request,
                     HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
             int status = response.statusCode();
@@ -110,7 +146,7 @@ public class DifyAppProvisionClient {
                 consoleSession.invalidate();
                 String refreshedCookie = consoleSession.cookieHeader(config);
                 if (refreshedCookie != null && !refreshedCookie.isBlank()) {
-                    return postConsole(path, body, false);
+                    return callConsole(method, path, body, false);
                 }
             }
             if (status < 200 || status >= 300) {
@@ -151,5 +187,9 @@ public class DifyAppProvisionClient {
     }
 
     public record CreatedApp(String appId, String name) {
+    }
+
+    /** 控制台工作流应用摘要：只取绑定选择需要的字段。 */
+    public record ConsoleApp(String appId, String name, String description, String mode, long updatedAt) {
     }
 }

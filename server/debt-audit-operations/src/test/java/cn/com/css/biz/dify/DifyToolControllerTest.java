@@ -7,22 +7,42 @@ import cn.com.css.biz.dto.KbSearchResultVO;
 import cn.com.css.biz.dto.ProjectArchiveVO;
 import cn.com.css.biz.dto.ProjectMaterialVO;
 import cn.com.css.biz.dto.ProjectVO;
+import cn.com.css.biz.dto.ReportDetailVO;
+import cn.com.css.biz.dto.ReportItemVO;
+import cn.com.css.biz.dto.ReportVO;
+import cn.com.css.biz.dto.ReviewDetailVO;
+import cn.com.css.biz.dto.ReviewItemVO;
+import cn.com.css.biz.dto.ReviewProjectVO;
+import cn.com.css.biz.dto.RuleDetailVO;
 import cn.com.css.biz.dto.RuleTreeVO;
+import cn.com.css.biz.dto.TaskVO;
 import cn.com.css.biz.entity.BizIndicator;
 import cn.com.css.biz.entity.BizIndicatorValue;
 import cn.com.css.biz.entity.BizKbDoc;
 import cn.com.css.biz.entity.BizKbLib;
 import cn.com.css.biz.entity.BizParseTask;
+import cn.com.css.biz.entity.BizProjectApproval;
 import cn.com.css.biz.entity.BizProjectFile;
+import cn.com.css.biz.entity.BizRule;
+import cn.com.css.biz.entity.BizTask;
+import cn.com.css.biz.entity.BizTaskRun;
+import cn.com.css.biz.entity.BizTaskRunProject;
 import cn.com.css.biz.mapper.BizKbDocMapper;
 import cn.com.css.biz.mapper.BizKbLibMapper;
 import cn.com.css.biz.mapper.BizParseTaskMapper;
+import cn.com.css.biz.mapper.BizTaskMapper;
+import cn.com.css.biz.mapper.BizTaskProjectMapper;
+import cn.com.css.biz.mapper.BizTaskRunMapper;
+import cn.com.css.biz.mapper.BizTaskRunProjectMapper;
 import cn.com.css.biz.service.IndicatorService;
 import cn.com.css.biz.service.IndicatorValueService;
 import cn.com.css.biz.service.KbService;
 import cn.com.css.biz.service.ProjectMaterialService;
 import cn.com.css.biz.service.ProjectService;
+import cn.com.css.biz.service.ReportService;
+import cn.com.css.biz.service.ReviewService;
 import cn.com.css.biz.service.RuleService;
+import cn.com.css.biz.service.TaskService;
 import cn.com.css.common.api.PageQuery;
 import cn.com.css.common.api.PageResult;
 import cn.com.css.common.exception.BizException;
@@ -69,6 +89,30 @@ class DifyToolControllerTest {
 
     @Mock
     private RuleService ruleService;
+
+    @Mock
+    private TaskService taskService;
+
+    @Mock
+    private ReviewService reviewService;
+
+    @Mock
+    private ReportService reportService;
+
+    @Mock
+    private DifyToolWriteService writeService;
+
+    @Mock
+    private BizTaskMapper taskMapper;
+
+    @Mock
+    private BizTaskProjectMapper taskProjectMapper;
+
+    @Mock
+    private BizTaskRunMapper taskRunMapper;
+
+    @Mock
+    private BizTaskRunProjectMapper taskRunProjectMapper;
 
     @Mock
     private IndicatorValueService indicatorValueService;
@@ -366,7 +410,290 @@ class DifyToolControllerTest {
     }
 
     @Test
-    @DisplayName("OpenAPI 描述包含 8 个工具与令牌安全方案，不含令牌明文")
+    @DisplayName("项目档案明细返回审批/收入/申报/附件清单与条数")
+    void shouldReturnProjectArchive() {
+        when(configProvider.current()).thenReturn(config(true, "secret-token"));
+        ProjectArchiveVO archive = new ProjectArchiveVO();
+        archive.setId(6L);
+        archive.setProjectCode("P-2026-006");
+        archive.setProjectName("示例档案项目");
+        BizProjectApproval approval = new BizProjectApproval();
+        approval.setItemName("可研批复");
+        approval.setDocNo("发改投资〔2026〕1 号");
+        archive.setApprovals(List.of(approval));
+        BizProjectFile file = new BizProjectFile();
+        file.setId(12L);
+        file.setFileName("实施方案.pdf");
+        archive.setFiles(List.of(file));
+        when(projectService.archive(6L)).thenReturn(archive);
+
+        ResponseEntity<Object> response = controller.projectArchive(6L, "secret-token", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> body = body(response);
+        assertThat(body).containsEntry("projectCode", "P-2026-006")
+                .containsEntry("approvalCount", 1)
+                .containsEntry("fileCount", 1)
+                .containsEntry("truncated", false);
+        Map<?, ?> approvalRow = (Map<?, ?>) ((List<?>) body.get("approvals")).get(0);
+        assertThat(approvalRow.get("itemName")).isEqualTo("可研批复");
+    }
+
+    @Test
+    @DisplayName("项目档案明细支持用查询参数动态传入 projectId")
+    void shouldReturnProjectArchiveByQuery() {
+        when(configProvider.current()).thenReturn(config(true, "secret-token"));
+        ProjectArchiveVO archive = new ProjectArchiveVO();
+        archive.setId(20L);
+        archive.setProjectCode("P-2026-020");
+        archive.setProjectName("示例档案项目");
+        when(projectService.archive(20L)).thenReturn(archive);
+
+        ResponseEntity<Object> response = controller.projectArchiveByQuery(20L, "secret-token", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(body(response)).containsEntry("projectCode", "P-2026-020")
+                .containsEntry("id", 20L);
+    }
+
+    @Test
+    @DisplayName("规则详情返回表达式、提示词与来源计数")
+    void shouldReturnRuleDetail() {
+        when(configProvider.current()).thenReturn(config(true, "secret-token"));
+        BizRule rule = new BizRule();
+        rule.setId(3L);
+        rule.setCode("R-001");
+        rule.setName("资本金比例校验");
+        rule.setStatus("EFFECTIVE");
+        rule.setExpression("capitalRatio >= 0.2");
+        RuleDetailVO detail = new RuleDetailVO();
+        detail.setRule(rule);
+        detail.setCaseTotal(2);
+        when(ruleService.detail(3L)).thenReturn(detail);
+
+        ResponseEntity<Object> response = controller.ruleDetail(3L, "secret-token", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> body = body(response);
+        assertThat(body).containsEntry("code", "R-001")
+                .containsEntry("expression", "capitalRatio >= 0.2")
+                .containsEntry("caseTotal", 2)
+                .containsEntry("sealItemCount", 0);
+    }
+
+    @Test
+    @DisplayName("指标详情返回口径与抽取方式，缺失时 404")
+    void shouldReturnIndicatorDetail() {
+        when(configProvider.current()).thenReturn(config(true, "secret-token"));
+        BizIndicator indicator = new BizIndicator();
+        indicator.setId(21L);
+        indicator.setCode("IND-02");
+        indicator.setName("资本金比例");
+        indicator.setExtractMode("LLM");
+        when(indicatorService.get(21L)).thenReturn(indicator);
+        when(indicatorService.get(22L)).thenThrow(new BizException("指标不存在"));
+
+        ResponseEntity<Object> ok = controller.indicatorDetail(21L, "secret-token", null);
+        ResponseEntity<Object> missing = controller.indicatorDetail(22L, "secret-token", null);
+
+        assertThat(ok.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(body(ok)).containsEntry("code", "IND-02").containsEntry("extractMode", "LLM");
+        assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("任务清单返回分页与任务状态字段")
+    void shouldReturnTasks() {
+        when(configProvider.current()).thenReturn(config(true, "secret-token"));
+        TaskVO task = new TaskVO();
+        task.setId(33L);
+        task.setName("2026 年第一批专项债审核");
+        task.setPublishStatus("PUBLISHED");
+        task.setProjectCount(12);
+        when(taskService.page(any(PageQuery.class), eq("专项债"), eq("PUBLISHED")))
+                .thenReturn(PageResult.of(1, List.of(task)));
+
+        ResponseEntity<Object> response = controller.tasks("专项债", "PUBLISHED", 1, 10, "secret-token", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> body = body(response);
+        assertThat(body).containsEntry("total", 1L).containsEntry("count", 1);
+        Map<?, ?> row = (Map<?, ?>) ((List<?>) body.get("items")).get(0);
+        assertThat(row.get("projectCount")).isEqualTo(12);
+    }
+
+    @Test
+    @DisplayName("任务详情返回任务基础信息与项目编号，任务不存在时 404")
+    void shouldReturnTaskDetail() {
+        when(configProvider.current()).thenReturn(config(true, "secret-token"));
+        BizTask task = new BizTask();
+        task.setId(33L);
+        task.setName("2026 年第一批专项债审核");
+        task.setPublishStatus("PUBLISHED");
+        when(taskMapper.selectById(33L)).thenReturn(task);
+        when(taskProjectMapper.selectProjectIds(33L)).thenReturn(List.of(20L, 21L));
+        when(taskMapper.selectById(99L)).thenReturn(null);
+
+        ResponseEntity<Object> ok = controller.taskDetail(33L, "secret-token", null);
+        ResponseEntity<Object> missing = controller.taskDetail(99L, "secret-token", null);
+
+        assertThat(ok.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(body(ok)).containsEntry("projectIdCount", 2)
+                .containsEntry("projectIdsTruncated", false);
+        assertThat(missing.getStatusCode()).isEqualTo(HttpStatus.NOT_FOUND);
+    }
+
+    @Test
+    @DisplayName("执行轮次返回统计与项目执行/复核状态")
+    void shouldReturnTaskRun() {
+        when(configProvider.current()).thenReturn(config(true, "secret-token"));
+        BizTaskRun run = new BizTaskRun();
+        run.setId(89L);
+        run.setTaskId(33L);
+        run.setRoundNo(2);
+        run.setStatus("COMPLETED");
+        run.setTotalCount(2);
+        run.setPassCount(1);
+        run.setFailCount(1);
+        when(taskRunMapper.selectById(89L)).thenReturn(run);
+        BizTaskRunProject row = new BizTaskRunProject();
+        row.setId(101L);
+        row.setProjectId(20L);
+        row.setStatus("PASS");
+        row.setReviewStatus("DONE");
+        when(taskRunProjectMapper.selectByRunId(89L)).thenReturn(List.of(row));
+
+        ResponseEntity<Object> response = controller.taskRun(89L, "secret-token", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> body = body(response);
+        assertThat(body).containsEntry("runId", 89L).containsEntry("projectCount", 1);
+        Map<?, ?> project = (Map<?, ?>) ((List<?>) body.get("projects")).get(0);
+        assertThat(project.get("reviewStatus")).isEqualTo("DONE");
+    }
+
+    @Test
+    @DisplayName("复核明细返回审核项结论与人工确认状态")
+    void shouldReturnReviewProject() {
+        when(configProvider.current()).thenReturn(config(true, "secret-token"));
+        ReviewProjectVO project = new ReviewProjectVO();
+        project.setRunProjectId(101L);
+        project.setProjectId(20L);
+        project.setProjectName("示例项目");
+        project.setReviewStatus("DOING");
+        project.setItemTotal(2);
+        project.setConfirmedCount(1);
+        ReviewItemVO item = new ReviewItemVO();
+        item.setId(5L);
+        item.setRuleCode("R-001");
+        item.setConclusion("FAIL");
+        item.setConfirmed(true);
+        ReviewDetailVO detail = new ReviewDetailVO();
+        detail.setProject(project);
+        detail.setItems(List.of(item));
+        when(reviewService.detail(101L)).thenReturn(detail);
+
+        ResponseEntity<Object> response = controller.reviewProject(101L, "secret-token", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> body = body(response);
+        assertThat(body).containsEntry("reviewStatus", "DOING").containsEntry("count", 1);
+        Map<?, ?> row = (Map<?, ?>) ((List<?>) body.get("items")).get(0);
+        assertThat(row.get("conclusion")).isEqualTo("FAIL");
+        assertThat(row.get("confirmed")).isEqualTo(true);
+    }
+
+    @Test
+    @DisplayName("报告详情返回结论与正文摘要，正文按字符数截断")
+    void shouldReturnReportDetail() {
+        when(configProvider.current()).thenReturn(config(true, "secret-token"));
+        ReportVO report = new ReportVO();
+        report.setId(44L);
+        report.setReportNo("RP-2026-044");
+        report.setProjectName("示例项目");
+        report.setConclusion("PASS");
+        ReportItemVO item = new ReportItemVO();
+        item.setRuleCode("R-001");
+        item.setAiConclusion("PASS");
+        ReportDetailVO detail = new ReportDetailVO();
+        detail.setReport(report);
+        detail.setContentHtml("0123456789ABCDEFG");
+        detail.setItems(List.of(item));
+        when(reportService.detail(44L)).thenReturn(detail);
+
+        ResponseEntity<Object> response = controller.reportDetail(44L, 10, "secret-token", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        Map<String, Object> body = body(response);
+        assertThat(body).containsEntry("reportNo", "RP-2026-044")
+                .containsEntry("contentChars", 17)
+                .containsEntry("contentTruncated", true)
+                .containsEntry("contentExcerpt", "0123456789");
+    }
+
+    @Test
+    @DisplayName("写回开关未开启时写接口返回 503，且不调用写回服务")
+    void shouldRejectWriteWhenSwitchDisabled() {
+        when(configProvider.current()).thenReturn(writeConfig(false));
+
+        ResponseEntity<Object> response = controller.writeIndicatorValues(20L,
+                new DifyToolWriteService.IndicatorValuesRequest(null, null, List.of()), "secret-token", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE);
+        assertThat(body(response).get("error").toString()).contains("dify.tool.write.enabled");
+        org.mockito.Mockito.verifyNoInteractions(writeService);
+    }
+
+    @Test
+    @DisplayName("写回开启后指标值接口委托写回服务并返回统计")
+    void shouldWriteIndicatorValues() {
+        when(configProvider.current()).thenReturn(writeConfig(true));
+        DifyToolWriteService.IndicatorValuesRequest request = new DifyToolWriteService.IndicatorValuesRequest(
+                89L, 2, List.of(new DifyToolWriteService.IndicatorValueItem(
+                "IMPL-A04", "12000", "万元", null, null, null, null, null)));
+        when(writeService.writeIndicatorValues(eq(20L), eq(request), eq("Dify 工作流")))
+                .thenReturn(java.util.Map.of("written", 1, "skipped", 0));
+
+        ResponseEntity<Object> response = controller.writeIndicatorValues(20L, request, "secret-token", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(body(response)).containsEntry("written", 1);
+    }
+
+    @Test
+    @DisplayName("单条审核结论写回把路径 itemId 覆盖进请求体")
+    void shouldWriteSingleConclusion() {
+        when(configProvider.current()).thenReturn(writeConfig(true));
+        DifyToolWriteService.ConclusionItem request = new DifyToolWriteService.ConclusionItem(
+                null, "FAIL", "资本金比例不足", null, null, null, null, "HIGH");
+        when(writeService.writeConclusions(eq(101L), org.mockito.ArgumentMatchers.argThat(items ->
+                items != null && items.size() == 1 && items.get(0).itemId().equals(5L)), eq("Dify 工作流")))
+                .thenReturn(java.util.Map.of("written", 1));
+
+        ResponseEntity<Object> response = controller.writeItemConclusion(101L, 5L, request, "secret-token", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(body(response)).containsEntry("written", 1);
+    }
+
+    @Test
+    @DisplayName("批量审核结论写回透传明细并返回统计")
+    void shouldWriteBatchConclusions() {
+        when(configProvider.current()).thenReturn(writeConfig(true));
+        DifyToolWriteService.ConclusionsRequest request = new DifyToolWriteService.ConclusionsRequest(
+                List.of(new DifyToolWriteService.ConclusionItem(5L, "PASS", null, null, null, null, null, null),
+                        new DifyToolWriteService.ConclusionItem(6L, "FAIL", null, null, null, null, null, "HIGH")));
+        when(writeService.writeConclusions(eq(101L), eq(request.items()), eq("Dify 工作流")))
+                .thenReturn(java.util.Map.of("written", 2));
+
+        ResponseEntity<Object> response = controller.writeConclusions(101L, request, "secret-token", null);
+
+        assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(body(response)).containsEntry("written", 2);
+    }
+
+    @Test
+    @DisplayName("OpenAPI 描述包含 20 个工具与令牌安全方案，不含令牌明文")
     void shouldExposeOpenApiDocument() {
         MockHttpServletRequest request = new MockHttpServletRequest();
         RequestContextHolder.setRequestAttributes(new ServletRequestAttributes(request));
@@ -376,15 +703,28 @@ class DifyToolControllerTest {
         assertThat(response.getStatusCode()).isEqualTo(HttpStatus.OK);
         String document = response.getBody();
         assertThat(document).contains("\"openapi\": \"3.0.1\"")
+                .contains("\"version\": \"1.5.0\"")
                 .contains("\"url\": \"http://localhost\"")
                 .contains("/api/dify/tools/projects")
+                .contains("/api/dify/tools/project-archive")
                 .contains("/api/dify/tools/projects/{projectId}/indicators")
+                .contains("/api/dify/tools/projects/{projectId}/indicator-values")
                 .contains("/api/dify/tools/projects/{projectId}/materials")
                 .contains("/api/dify/tools/projects/{projectId}/parsed-files")
+                .contains("/api/dify/tools/projects/{projectId}/archive")
                 .contains("/api/dify/tools/projects/{projectId}\"")
                 .contains("/api/dify/tools/rules")
+                .contains("/api/dify/tools/rules/{ruleId}")
                 .contains("/api/dify/tools/indicators")
+                .contains("/api/dify/tools/indicators/{indicatorId}")
                 .contains("/api/dify/tools/kb/search")
+                .contains("/api/dify/tools/tasks")
+                .contains("/api/dify/tools/tasks/{taskId}")
+                .contains("/api/dify/tools/task-runs/{runId}")
+                .contains("/api/dify/tools/reviews/projects/{runProjectId}")
+                .contains("/api/dify/tools/reviews/projects/{runProjectId}/items/{itemId}/conclusion")
+                .contains("/api/dify/tools/reviews/projects/{runProjectId}/conclusions")
+                .contains("/api/dify/tools/reports/{reportId}")
                 .contains("\"name\": \"X-Dify-Tool-Token\"")
                 .doesNotContain("secret-token");
     }
@@ -392,6 +732,12 @@ class DifyToolControllerTest {
     private static DifyConfig config(boolean tokenConfigured, String token) {
         return new DifyConfig(true, "http://dify.local", "http://dify.local/v1", "app-1", "k",
                 "debt-audit", 120, false, "", false, tokenConfigured ? token : "");
+    }
+
+    /** 写回用例：令牌固定可用，写开关按参数控制。 */
+    private static DifyConfig writeConfig(boolean writeEnabled) {
+        return new DifyConfig(true, "http://dify.local", "http://dify.local/v1", "app-1", "k",
+                "debt-audit", 120, false, "", false, "secret-token", "", writeEnabled, "Dify 工作流");
     }
 
     private static Map<String, Object> body(ResponseEntity<Object> response) {

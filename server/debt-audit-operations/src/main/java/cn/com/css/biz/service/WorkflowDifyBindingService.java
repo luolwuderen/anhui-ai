@@ -3,6 +3,7 @@ package cn.com.css.biz.service;
 import cn.com.css.biz.dify.DifyAppProvisionClient;
 import cn.com.css.biz.dify.DifyConfig;
 import cn.com.css.biz.dify.DifyConfigProvider;
+import cn.com.css.biz.dto.WorkflowDifyAppVO;
 import cn.com.css.biz.dto.WorkflowDifyBindRequest;
 import cn.com.css.biz.dto.WorkflowDifyBindingVO;
 import cn.com.css.biz.entity.BizWorkflow;
@@ -16,6 +17,9 @@ import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
 
 import java.time.LocalDateTime;
+import java.util.List;
+import java.util.Map;
+import java.util.stream.Collectors;
 
 /**
  * 维护本地工作流与独立 Dify 应用的一对一映射。
@@ -73,6 +77,36 @@ public class WorkflowDifyBindingService {
 
     public WorkflowDifyBindingVO getBinding(Long workflowId) {
         return toVO(require(workflowId));
+    }
+
+    /**
+     * 可选的 Dify 工作流应用：直接读控制台应用列表，并把已被其他流程占用的应用标注出来。
+     * 控制台未配置账号或不可达时抛业务异常，由前端提示改用手动绑定。
+     */
+    public List<WorkflowDifyAppVO> listDifyApps() {
+        List<DifyAppProvisionClient.ConsoleApp> apps = provisionClient.listWorkflowApps();
+        if (apps.isEmpty()) {
+            return List.of();
+        }
+        List<String> appIds = apps.stream().map(DifyAppProvisionClient.ConsoleApp::appId).toList();
+        Map<String, BizWorkflow> bound = workflowMapper.selectList(new LambdaQueryWrapper<BizWorkflow>()
+                        .in(BizWorkflow::getDifyAppId, appIds))
+                .stream()
+                .collect(Collectors.toMap(BizWorkflow::getDifyAppId, item -> item, (left, right) -> left));
+        return apps.stream().map(app -> {
+            WorkflowDifyAppVO vo = new WorkflowDifyAppVO();
+            vo.setAppId(app.appId());
+            vo.setName(app.name());
+            vo.setMode(app.mode());
+            vo.setDescription(app.description());
+            vo.setUpdatedAt(app.updatedAt());
+            BizWorkflow owner = bound.get(app.appId());
+            if (owner != null) {
+                vo.setBoundWorkflowId(owner.getId());
+                vo.setBoundWorkflowName(owner.getName());
+            }
+            return vo;
+        }).toList();
     }
 
     public WorkflowDifyBindingVO toVO(BizWorkflow workflow) {

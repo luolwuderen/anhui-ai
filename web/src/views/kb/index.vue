@@ -31,12 +31,23 @@
                   <template v-else-if="level === row.level">
                     <i
                       class="kb-guide-v"
-                      :class="{ first: row.isFirst, last: row.isLast, only: row.isOnly }"
+                      :class="{
+                        first: row.isFirst,
+                        last: row.isLast,
+                        only: row.isOnly,
+                        nested: row.depth > 0
+                      }"
                     ></i>
                     <i class="kb-guide-h"></i>
                   </template>
                 </span>
               </span>
+              <i
+                v-if="row.hasChildren"
+                class="kb-guide-down"
+                :style="{ left: `${row.level * 18 + 8}px` }"
+                aria-hidden="true"
+              ></i>
               <div class="n kb-node-card">
                 <svg
                   class="kb-folder-icon"
@@ -1541,6 +1552,7 @@ onMounted(async () => {
 }
 
 .kb-tree-row {
+  position: relative;
   align-items: stretch;
 }
 
@@ -1548,6 +1560,16 @@ onMounted(async () => {
   display: flex;
   flex: none;
   align-self: stretch;
+}
+
+.kb-guide-down {
+  position: absolute;
+  top: calc(50% + 9px);
+  bottom: 0;
+  z-index: 1;
+  width: 1px;
+  background: #dbe5ef;
+  pointer-events: none;
 }
 
 .kb-guide {
@@ -1577,12 +1599,22 @@ onMounted(async () => {
   top: 50%;
 }
 
+.kb-guide-v.first.nested {
+  top: 0;
+}
+
 .kb-guide-v.last {
   bottom: 50%;
 }
 
 .kb-guide-v.only {
   display: none;
+}
+
+.kb-guide-v.only.nested {
+  display: block;
+  top: 0;
+  bottom: 50%;
 }
 
 .kb-guide-h {

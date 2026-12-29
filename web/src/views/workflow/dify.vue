@@ -57,11 +57,31 @@
       </p>
       <div class="field">
         <label>绑定方式</label>
-        <select v-model="bindForm.mode">
+        <select v-model="bindForm.mode" @change="onBindModeChange">
           <option value="auto">自动创建 Dify Workflow 应用和 API Key（推荐）</option>
+          <option value="pick">从工作流应用选择已有应用</option>
           <option value="manual">绑定已有应用并填写 API Key</option>
         </select>
       </div>
+      <template v-if="bindForm.mode === 'pick'">
+        <div class="field">
+          <label>工作流应用</label>
+          <select v-model="bindForm.pickAppId" :disabled="appsLoading">
+            <option value="">
+              {{ appsLoading ? '正在读取 Dify 应用…' : (difyApps.length ? '请选择工作流应用' : '未读取到工作流应用') }}
+            </option>
+            <option
+              v-for="app in difyApps"
+              :key="app.appId"
+              :value="app.appId"
+              :disabled="!!app.boundWorkflowId"
+            >
+              {{ app.name }}{{ app.boundWorkflowId ? `（已绑定流程 ${app.boundWorkflowId}）` : '' }}
+            </option>
+          </select>
+          <p v-if="appsError" class="dify-guide-line">{{ appsError }}</p>
+        </div>
+      </template>
       <template v-if="bindForm.mode === 'manual'">
         <div class="field">
           <label>Dify 应用 ID</label>
@@ -74,7 +94,7 @@
       </template>
       <div class="dify-guide-ops">
         <button class="btn primary small" :disabled="bindingSaving" @click="submitBinding">
-          {{ bindingSaving ? '绑定中…' : (bindForm.mode === 'auto' ? '创建并绑定 Dify 应用' : '确认绑定') }}
+          {{ bindingSaving ? '绑定中…' : bindSubmitText }}
         </button>
         <button class="btn ghost small" @click="backToList">返回列表</button>
       </div>
@@ -287,8 +307,10 @@ import {
   bindWorkflowDifyApp,
   disableWorkflow,
   fetchWorkflow,
+  fetchWorkflowDifyApps,
   fetchWorkflowDifyBinding,
   publishWorkflow,
+  type WorkflowDifyApp,
   type WorkflowDifyBinding,
   type WorkflowItem
 } from '@/api/workflow'
@@ -337,7 +359,15 @@ const statusSaving = ref(false)
 const binding = ref<WorkflowDifyBinding | null>(null)
 const bindingLoading = ref(false)
 const bindingSaving = ref(false)
-const bindForm = reactive({ mode: 'auto' as 'auto' | 'manual', appId: '', apiKey: '' })
+const bindForm = reactive({
+  mode: 'auto' as 'auto' | 'pick' | 'manual',
+  appId: '',
+  apiKey: '',
+  pickAppId: ''
+})
+const difyApps = ref<WorkflowDifyApp[]>([])
+const appsLoading = ref(false)
+const appsError = ref('')
 const requiredParams = ref(REQUIRED_PARAMS)
 const checking = ref(false)
 const connectivity = ref<DifyConnectivity | null>(null)
@@ -366,6 +396,11 @@ const statusTagCls = computed(() => {
   if (!code) return 'gray'
   const dictColor = dicts.value.workflow_status?.find((item) => item.code === code)?.remark
   return dictColor || STATUS_COLORS[code] || 'gray'
+})
+
+const bindSubmitText = computed(() => {
+  if (bindForm.mode === 'pick') return '绑定所选应用'
+  return bindForm.mode === 'manual' ? '确认绑定' : '创建并绑定 Dify 应用'
 })
 
 /**
@@ -594,6 +629,10 @@ async function loadBinding() {
 
 async function submitBinding() {
   if (!workflowId.value) return
+  if (bindForm.mode === 'pick' && !bindForm.pickAppId) {
+    toast('请选择要绑定的工作流应用', 'warn')
+    return
+  }
   if (bindForm.mode === 'manual') {
     if (!bindForm.appId.trim()) {
       toast('请填写 Dify 应用 ID', 'warn')
@@ -606,9 +645,12 @@ async function submitBinding() {
   }
   bindingSaving.value = true
   try {
-    binding.value = await bindWorkflowDifyApp(workflowId.value, bindForm.mode === 'manual'
-      ? { appId: bindForm.appId.trim(), apiKey: bindForm.apiKey.trim() }
-      : {})
+    const payload = bindForm.mode === 'pick'
+      ? { appId: bindForm.pickAppId }
+      : bindForm.mode === 'manual'
+        ? { appId: bindForm.appId.trim(), apiKey: bindForm.apiKey.trim() }
+        : {}
+    binding.value = await bindWorkflowDifyApp(workflowId.value, payload)
     frameKey.value += 1
     frameLoading.value = true
     toast('流程应用绑定成功')
@@ -622,6 +664,30 @@ async function submitBinding() {
 
 function goParam() {
   router.push('/system/param')
+}
+
+/** 切到「从工作流应用选择」时才读取控制台应用列表，避免打开绑定卡片就触发外部请求。 */
+function onBindModeChange() {
+  if (bindForm.mode === 'pick') {
+    void loadDifyApps()
+  }
+}
+
+async function loadDifyApps() {
+  if (appsLoading.value) return
+  appsLoading.value = true
+  appsError.value = ''
+  try {
+    difyApps.value = await fetchWorkflowDifyApps()
+    if (!difyApps.value.length) {
+      appsError.value = 'Dify 中没有工作流应用，请先在 Dify 或「工作流应用」里创建，或改用自动创建。'
+    }
+  } catch {
+    difyApps.value = []
+    appsError.value = '读取 Dify 应用失败，请检查控制台账号配置或改用手动绑定。'
+  } finally {
+    appsLoading.value = false
+  }
 }
 
 async function openRunsTab() {

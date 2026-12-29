@@ -219,6 +219,22 @@ export function fetchWorkflowDifyBinding(id: number) {
   return request.get(`/workflows/${id}/dify-binding`) as Promise<WorkflowDifyBinding>
 }
 
+export interface WorkflowDifyApp {
+  appId: string
+  name: string
+  mode?: string
+  description?: string
+  /** Dify 侧最后更新时间（epoch 秒），0 表示未提供 */
+  updatedAt?: number
+  /** 已绑定该应用的本地流程 ID，null 表示可绑定 */
+  boundWorkflowId?: number | null
+  boundWorkflowName?: string | null
+}
+
+export function fetchWorkflowDifyApps() {
+  return request.get('/workflows/dify/apps') as Promise<WorkflowDifyApp[]>
+}
+
 export function bindWorkflowDifyApp(id: number, data: { appId?: string; apiKey?: string } = {}) {
   return request.post(`/workflows/${id}/dify/bind`, data) as Promise<WorkflowDifyBinding>
 }

@@ -35,6 +35,8 @@ public class DifyConfigProvider {
     static final String KEY_PROXY_STRIP_PREFIX = "dify.proxy.strip-prefix";
     static final String KEY_TOOL_TOKEN = "dify.tool.token";
     static final String KEY_TOOL_TOKEN_PREVIOUS = "dify.tool.token.previous";
+    static final String KEY_TOOL_WRITE_ENABLED = "dify.tool.write.enabled";
+    static final String KEY_TOOL_OPERATOR = "dify.tool.operator";
     static final String KEY_CONSOLE_USERNAME = "dify.console.username";
     static final String KEY_CONSOLE_PASSWORD = "dify.console.password";
 
@@ -45,7 +47,8 @@ public class DifyConfigProvider {
     private static final List<String> KEYS = List.of(
             KEY_ENABLED, KEY_CONSOLE_URL, KEY_API_URL, KEY_APP_ID, KEY_API_KEY, KEY_USER, KEY_TIMEOUT,
             KEY_PROXY_ENABLED, KEY_PROXY_TARGET, KEY_PROXY_STRIP_PREFIX, KEY_TOOL_TOKEN,
-            KEY_TOOL_TOKEN_PREVIOUS, KEY_CONSOLE_USERNAME, KEY_CONSOLE_PASSWORD);
+            KEY_TOOL_TOKEN_PREVIOUS, KEY_TOOL_WRITE_ENABLED, KEY_TOOL_OPERATOR,
+            KEY_CONSOLE_USERNAME, KEY_CONSOLE_PASSWORD);
 
     private final SysParamMapper paramMapper;
     private final Environment environment;
@@ -64,7 +67,9 @@ public class DifyConfigProvider {
                 text(resolve(KEY_PROXY_TARGET, values)),
                 boolValue(resolve(KEY_PROXY_STRIP_PREFIX, values), false),
                 text(resolve(KEY_TOOL_TOKEN, values)),
-                text(resolve(KEY_TOOL_TOKEN_PREVIOUS, values)));
+                text(resolve(KEY_TOOL_TOKEN_PREVIOUS, values)),
+                boolValue(resolve(KEY_TOOL_WRITE_ENABLED, values), false),
+                text(resolve(KEY_TOOL_OPERATOR, values)));
     }
 
     /** 接口回传用：密钥只回传是否已配置，不返回明文。 */

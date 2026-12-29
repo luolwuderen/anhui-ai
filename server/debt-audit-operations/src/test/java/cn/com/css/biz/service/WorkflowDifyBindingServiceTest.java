@@ -4,6 +4,7 @@ import cn.com.css.biz.dify.DifyAppProvisionClient;
 import cn.com.css.biz.dify.DifyConfig;
 import cn.com.css.biz.dify.DifyConfigProvider;
 import cn.com.css.biz.dto.WorkflowDifyBindRequest;
+import cn.com.css.biz.dto.WorkflowDifyAppVO;
 import cn.com.css.biz.dto.WorkflowDifyBindingVO;
 import cn.com.css.biz.entity.BizWorkflow;
 import cn.com.css.biz.integration.IntegrationSecretCipher;
@@ -12,6 +13,8 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -106,5 +109,36 @@ class WorkflowDifyBindingServiceTest {
         when(workflowMapper.selectById(21L)).thenReturn(workflow);
 
         assertThat(service.findDifyCredential(21L)).isNull();
+    }
+
+    @Test
+    @DisplayName("列出控制台工作流应用，并标注已被其他流程占用的应用")
+    void listDifyAppsMarksBoundApp() {
+        BizWorkflow bound = workflow();
+        bound.setId(30L);
+        bound.setName("已绑定流程");
+        bound.setDifyAppId("app-a");
+        when(provisionClient.listWorkflowApps()).thenReturn(List.of(
+                new DifyAppProvisionClient.ConsoleApp("app-a", "应用A", "", "workflow", 100L),
+                new DifyAppProvisionClient.ConsoleApp("app-b", "应用B", "", "workflow", 200L)));
+        when(workflowMapper.selectList(any())).thenReturn(List.of(bound));
+
+        List<WorkflowDifyAppVO> apps = service.listDifyApps();
+
+        assertThat(apps).hasSize(2);
+        assertThat(apps.get(0).getAppId()).isEqualTo("app-a");
+        assertThat(apps.get(0).getBoundWorkflowId()).isEqualTo(30L);
+        assertThat(apps.get(0).getBoundWorkflowName()).isEqualTo("已绑定流程");
+        assertThat(apps.get(1).getAppId()).isEqualTo("app-b");
+        assertThat(apps.get(1).getBoundWorkflowId()).isNull();
+    }
+
+    @Test
+    @DisplayName("控制台没有工作流应用时不查询本地绑定关系")
+    void listDifyAppsEmptySkipsBindingQuery() {
+        when(provisionClient.listWorkflowApps()).thenReturn(List.of());
+
+        assertThat(service.listDifyApps()).isEmpty();
+        verify(workflowMapper, never()).selectList(any());
     }
 }

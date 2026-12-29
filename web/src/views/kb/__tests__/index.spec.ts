@@ -242,11 +242,16 @@ describe('知识库管理页', () => {
     expect(parentRow.text()).toContain('项目知识库')
     expect(parentRow.text()).toContain('1 个库')
     expect(parentRow.find('.kb-guides').exists()).toBe(true)
+    expect(parentRow.find('.kb-guide-down').exists()).toBe(true)
+    expect(parentRow.find('.kb-guide-down').attributes('style')).toContain('left: 26px')
 
     const childRow = rows[5]
     expect(childRow.text()).toContain('12 文件')
     expect(childRow.findAll('.kb-guide')).toHaveLength(2)
     expect(childRow.find('.kb-guide-h').exists()).toBe(true)
+    expect(childRow.find('.kb-guide-v').classes()).toEqual(
+      expect.arrayContaining(['first', 'last', 'only', 'nested'])
+    )
 
     await rows[1].trigger('click')
     await flushPromises()

@@ -8,6 +8,7 @@ const mocks = vi.hoisted(() => ({
   testDifyConnectivity: vi.fn(),
   fetchWorkflow: vi.fn(),
   fetchWorkflowDifyBinding: vi.fn(),
+  fetchWorkflowDifyApps: vi.fn(),
   bindWorkflowDifyApp: vi.fn(),
   publishWorkflow: vi.fn(),
   disableWorkflow: vi.fn(),
@@ -33,6 +34,7 @@ vi.mock('@/api/dify', () => ({
 vi.mock('@/api/workflow', () => ({
   fetchWorkflow: mocks.fetchWorkflow,
   fetchWorkflowDifyBinding: mocks.fetchWorkflowDifyBinding,
+  fetchWorkflowDifyApps: mocks.fetchWorkflowDifyApps,
   bindWorkflowDifyApp: mocks.bindWorkflowDifyApp,
   publishWorkflow: mocks.publishWorkflow,
   disableWorkflow: mocks.disableWorkflow
@@ -236,6 +238,40 @@ describe('工作流编排（Dify）', () => {
     const frame = wrapper.find('iframe')
     expect(frame.exists()).toBe(true)
     expect(frame.attributes('src')).toBe('/dify/app/app-9/workflow')
+  })
+
+  it('可从工作流应用选择已有应用并自动绑定，已占用应用禁选', async () => {
+    mocks.query = { workflowId: '9' }
+    mocks.fetchDifyConfig.mockResolvedValue({ ...baseConfig, enabled: true, ready: true })
+    mocks.fetchWorkflowDifyApps.mockResolvedValue([
+      { appId: 'app-a', name: '测试4', mode: 'workflow' },
+      { appId: 'app-b', name: '测试熵舟', mode: 'workflow', boundWorkflowId: 21, boundWorkflowName: '已有流程' }
+    ])
+
+    const wrapper = mount(DifyPage)
+    await flushPromises()
+
+    const modeSelect = wrapper.find('.dify-bind-card select')
+    await modeSelect.setValue('pick')
+    await flushPromises()
+
+    expect(mocks.fetchWorkflowDifyApps).toHaveBeenCalledTimes(1)
+    const selects = wrapper.findAll('.dify-bind-card select')
+    expect(selects).toHaveLength(2)
+    const options = selects[1].findAll('option')
+    expect(options.map((option) => option.text())).toEqual([
+      '请选择工作流应用',
+      '测试4',
+      '测试熵舟（已绑定流程 21）'
+    ])
+    expect(options[2].attributes('disabled')).toBeDefined()
+
+    await selects[1].setValue('app-a')
+    await wrapper.findAll('button').find((btn) => btn.text() === '绑定所选应用')!.trigger('click')
+    await flushPromises()
+
+    expect(mocks.bindWorkflowDifyApp).toHaveBeenCalledWith(9, { appId: 'app-a' })
+    expect(wrapper.find('iframe').attributes('src')).toBe('/dify/app/app-9/workflow')
   })
 
   it('已绑定流程使用后端返回的独立 embedUrl，而非全局应用', async () => {
