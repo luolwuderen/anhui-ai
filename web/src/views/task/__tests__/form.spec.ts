@@ -9,7 +9,8 @@ const mocks = vi.hoisted(() => ({
   fetchRegionTree: vi.fn(),
   fetchDicts: vi.fn(),
   fetchTaskDetail: vi.fn(),
-  fetchWorkflows: vi.fn(),
+  fetchWorkflowExecutionOptions: vi.fn(),
+  adoptDifyApp: vi.fn(),
   createTask: vi.fn(),
   updateTask: vi.fn(),
   deleteProjects: vi.fn(),
@@ -35,7 +36,8 @@ vi.mock('@/api/system', () => ({
   fetchDicts: mocks.fetchDicts
 }))
 vi.mock('@/api/workflow', () => ({
-  fetchWorkflows: mocks.fetchWorkflows
+  fetchWorkflowExecutionOptions: mocks.fetchWorkflowExecutionOptions,
+  adoptDifyApp: mocks.adoptDifyApp
 }))
 vi.mock('@/api/project', () => ({
   deleteProjects: mocks.deleteProjects,
@@ -208,10 +210,13 @@ beforeEach(() => {
   mocks.fetchProjectOptions.mockResolvedValue(projectOptions)
   mocks.fetchRegionTree.mockResolvedValue([])
   mocks.fetchDicts.mockResolvedValue(dicts)
-  mocks.fetchWorkflows.mockResolvedValue([
-    { id: 7, name: '标准审核流程', status: 'ENABLED', version: 'V1.2', nodeCount: 4, edgeCount: 3 },
-    { id: 8, name: '简化审核流程', status: 'DISABLED', version: 'V1.0', nodeCount: 2, edgeCount: 1 }
-  ])
+  mocks.fetchWorkflowExecutionOptions.mockResolvedValue({
+    workflows: [
+      { id: 7, name: '标准审核流程', status: 'ENABLED', engineType: 'DIFY', version: 'V1.2', nodeCount: 4, edgeCount: 3 },
+      { id: 8, name: '简化审核流程', status: 'DISABLED', engineType: 'DIFY', version: 'V1.0', nodeCount: 2, edgeCount: 1 }
+    ],
+    unboundApps: []
+  })
   mocks.createTask.mockResolvedValue(1)
   mocks.updateTask.mockResolvedValue(undefined)
   mocks.deleteProjects.mockResolvedValue({ deleted: 1, skipped: 0 })
@@ -259,10 +264,10 @@ describe('新建/编辑任务页（原型布局）', () => {
     expect(wrapper.find('.wz-foot').text()).toContain('保存')
   })
 
-  it('执行工作流取真实流程列表并标注未启用流程', async () => {
+  it('执行工作流取任务可选流程并标注未启用流程', async () => {
     const wrapper = await mountForm()
 
-    expect(mocks.fetchWorkflows).toHaveBeenCalledTimes(1)
+    expect(mocks.fetchWorkflowExecutionOptions).toHaveBeenCalledTimes(1)
     const options = wrapper
       .findAll('.form-grid select')[0]
       .findAll('option')
@@ -272,6 +277,57 @@ describe('新建/编辑任务页（原型布局）', () => {
       '标准审核流程',
       '简化审核流程（未启用）'
     ])
+  })
+
+  it('工作流应用页面新建的应用可选，选中后自动接入并绑定', async () => {
+    mocks.fetchWorkflowExecutionOptions.mockResolvedValue({
+      workflows: [{ id: 7, name: '标准审核流程', status: 'ENABLED', engineType: 'DIFY' }],
+      unboundApps: [{ appId: 'app-new', name: '一句话构建的应用' }]
+    })
+    mocks.adoptDifyApp.mockResolvedValue({
+      id: 31,
+      name: '一句话构建的应用',
+      status: 'ENABLED',
+      engineType: 'DIFY',
+      difyAppId: 'app-new'
+    })
+
+    const wrapper = await mountForm()
+
+    const select = wrapper.findAll('.form-grid select')[0]
+    expect(select.findAll('option').map((item) => item.text())).toContain('一句话构建的应用')
+
+    await select.setValue('app:app-new')
+    await flushPromises()
+
+    expect(mocks.adoptDifyApp).toHaveBeenCalledWith('app-new')
+    expect((select.element as HTMLSelectElement).value).toBe('wf:31')
+  })
+
+  it('编辑任务时已删除应用的绑定流程回显并标注，原值不被清空', async () => {
+    mocks.route.params = { id: '9' }
+    mocks.fetchTaskDetail.mockResolvedValue({
+      id: 9,
+      name: '存量任务',
+      execMode: 'AUTO',
+      workflowId: 12,
+      projectIds: [1],
+      configJson: JSON.stringify({ exec: 'AUTO', projMode: 'import' })
+    })
+    mocks.fetchWorkflowExecutionOptions.mockResolvedValue({
+      workflows: [
+        { id: 7, name: '标准审核流程', status: 'ENABLED', engineType: 'DIFY' },
+        { id: 12, name: '已删除流程 (#12)', status: 'ENABLED', engineType: 'DIFY', stale: true }
+      ],
+      unboundApps: []
+    })
+
+    const wrapper = await mountForm()
+
+    expect(mocks.fetchWorkflowExecutionOptions).toHaveBeenCalledWith(12)
+    const select = wrapper.findAll('.form-grid select')[0]
+    expect(select.findAll('option').map((item) => item.text())).toContain('已删除流程 (#12)（应用已删除）')
+    expect((select.element as HTMLSelectElement).value).toBe('wf:12')
   })
 
   it('任务名称为空时提示且不提交', async () => {

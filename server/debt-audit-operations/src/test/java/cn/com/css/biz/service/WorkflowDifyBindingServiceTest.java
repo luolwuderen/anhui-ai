@@ -6,6 +6,7 @@ import cn.com.css.biz.dify.DifyConfigProvider;
 import cn.com.css.biz.dto.WorkflowDifyBindRequest;
 import cn.com.css.biz.dto.WorkflowDifyAppVO;
 import cn.com.css.biz.dto.WorkflowDifyBindingVO;
+import cn.com.css.biz.dto.WorkflowVO;
 import cn.com.css.biz.entity.BizWorkflow;
 import cn.com.css.biz.integration.IntegrationSecretCipher;
 import cn.com.css.biz.mapper.BizWorkflowMapper;
@@ -137,8 +138,48 @@ class WorkflowDifyBindingServiceTest {
     @DisplayName("控制台没有工作流应用时不查询本地绑定关系")
     void listDifyAppsEmptySkipsBindingQuery() {
         when(provisionClient.listWorkflowApps()).thenReturn(List.of());
-
         assertThat(service.listDifyApps()).isEmpty();
         verify(workflowMapper, never()).selectList(any());
+    }
+
+    @Test
+    @DisplayName("接入工作流应用：新建已启用的 DIFY 流程并生成应用 Key")
+    void adoptCreatesEnabledDifyWorkflow() {
+        when(provisionClient.listWorkflowApps()).thenReturn(List.of(
+                new DifyAppProvisionClient.ConsoleApp("app-new", "新建应用", "描述", "workflow", 100L)));
+        when(workflowMapper.selectOne(any())).thenReturn(null);
+        when(workflowMapper.selectCount(any())).thenReturn(0L);
+        when(provisionClient.createAppApiKey("app-new")).thenReturn("app-key");
+        when(workflowMapper.insert(any(BizWorkflow.class))).thenAnswer(invocation -> {
+            BizWorkflow saved = invocation.getArgument(0);
+            saved.setId(35L);
+            return 1;
+        });
+
+        WorkflowVO vo = service.adopt("app-new");
+
+        assertThat(vo.getId()).isEqualTo(35L);
+        assertThat(vo.getName()).isEqualTo("新建应用");
+        assertThat(vo.getStatus()).isEqualTo(BizWorkflow.STATUS_ENABLED);
+        assertThat(vo.getEngineType()).isEqualTo(BizWorkflow.ENGINE_DIFY);
+        assertThat(vo.getDifyAppId()).isEqualTo("app-new");
+        verify(cipher).encrypt("app-key");
+    }
+
+    @Test
+    @DisplayName("接入工作流应用：已接入的应用直接复用本地流程，不重复建 Key")
+    void adoptReusesExistingWorkflow() {
+        BizWorkflow existing = workflow();
+        existing.setEngineType(BizWorkflow.ENGINE_DIFY);
+        existing.setDifyAppId("app-x");
+        when(provisionClient.listWorkflowApps()).thenReturn(List.of(
+                new DifyAppProvisionClient.ConsoleApp("app-x", "已有应用", "", "workflow", 100L)));
+        when(workflowMapper.selectOne(any())).thenReturn(existing);
+
+        WorkflowVO vo = service.adopt("app-x");
+
+        assertThat(vo.getId()).isEqualTo(27L);
+        verify(provisionClient, never()).createAppApiKey(anyString());
+        verify(workflowMapper, never()).insert(any(BizWorkflow.class));
     }
 }

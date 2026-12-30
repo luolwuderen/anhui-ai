@@ -212,13 +212,20 @@ class TaskServiceTest {
     }
 
     @Test
-    @DisplayName("无项目或重复发布时拒绝发布")
-    void shouldRejectPublishWhenNoProjectsOrAlreadyPublished() {
+    @DisplayName("项目清单为空也可发布，项目由范围归集或后续补充")
+    void shouldPublishTaskWithoutProjects() {
         when(taskMapper.selectById(1L)).thenReturn(task(BizTask.STATUS_DRAFT, 0, 3L));
-        assertThatThrownBy(() -> service.publish(1L))
-                .isInstanceOf(BizException.class)
-                .hasMessageContaining("添加项目");
 
+        service.publish(1L);
+
+        ArgumentCaptor<BizTask> captor = ArgumentCaptor.forClass(BizTask.class);
+        verify(taskMapper).updateById(captor.capture());
+        assertThat(captor.getValue().getPublishStatus()).isEqualTo(BizTask.STATUS_PUBLISHED);
+    }
+
+    @Test
+    @DisplayName("重复发布时拒绝发布")
+    void shouldRejectPublishWhenAlreadyPublished() {
         when(taskMapper.selectById(2L)).thenReturn(task(BizTask.STATUS_PUBLISHED, 2, 3L));
         assertThatThrownBy(() -> service.publish(2L))
                 .isInstanceOf(BizException.class)

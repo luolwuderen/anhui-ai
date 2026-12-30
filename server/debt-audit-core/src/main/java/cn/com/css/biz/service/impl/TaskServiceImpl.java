@@ -154,10 +154,6 @@ public class TaskServiceImpl implements TaskService {
         if (BizTask.STATUS_PUBLISHED.equals(task.getPublishStatus())) {
             throw new BizException("任务已发布");
         }
-        int count = task.getProjectCount() == null ? 0 : task.getProjectCount();
-        if (count <= 0) {
-            throw new BizException("请先为任务添加项目后再发布");
-        }
         updateStatus(id, BizTask.STATUS_PUBLISHED);
     }
 

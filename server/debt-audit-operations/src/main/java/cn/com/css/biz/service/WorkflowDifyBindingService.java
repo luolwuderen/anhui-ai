@@ -6,6 +6,7 @@ import cn.com.css.biz.dify.DifyConfigProvider;
 import cn.com.css.biz.dto.WorkflowDifyAppVO;
 import cn.com.css.biz.dto.WorkflowDifyBindRequest;
 import cn.com.css.biz.dto.WorkflowDifyBindingVO;
+import cn.com.css.biz.dto.WorkflowVO;
 import cn.com.css.biz.entity.BizWorkflow;
 import cn.com.css.biz.integration.IntegrationSecretCipher;
 import cn.com.css.biz.mapper.BizWorkflowMapper;
@@ -77,6 +78,82 @@ public class WorkflowDifyBindingService {
 
     public WorkflowDifyBindingVO getBinding(Long workflowId) {
         return toVO(require(workflowId));
+    }
+
+    /**
+     * 把「工作流应用」侧已存在的 Dify 应用接入本地流程台账：
+     * 已接入则原样返回；未接入则新建一条已启用的 DIFY 流程并生成应用级 API Key，
+     * 使任务配置页能直接选择在工作流应用页面创建的应用。
+     */
+    public WorkflowVO adopt(String appId) {
+        String requested = trim(appId);
+        if (requested.isEmpty()) {
+            throw new BizException("缺少工作流应用 ID");
+        }
+        List<DifyAppProvisionClient.ConsoleApp> apps = provisionClient.listWorkflowApps();
+        DifyAppProvisionClient.ConsoleApp target = apps.stream()
+                .filter(app -> requested.equals(app.appId()))
+                .findFirst()
+                .orElseThrow(() -> new BizException("该工作流应用不存在或已删除，请刷新后重新选择"));
+        BizWorkflow existing = workflowMapper.selectOne(new LambdaQueryWrapper<BizWorkflow>()
+                .eq(BizWorkflow::getDifyAppId, requested)
+                .last("limit 1"));
+        if (existing != null) {
+            return toWorkflowVO(existing);
+        }
+
+        String apiKey = provisionClient.createAppApiKey(requested);
+        BizWorkflow workflow = new BizWorkflow();
+        workflow.setName(availableName(target.name(), requested));
+        workflow.setDescription(target.description());
+        workflow.setStatus(BizWorkflow.STATUS_ENABLED);
+        workflow.setVersion("V1.0");
+        workflow.setPipelineMode(BizWorkflow.MODE_DAG);
+        workflow.setEngineType(BizWorkflow.ENGINE_DIFY);
+        workflow.setDifyAppId(requested);
+        workflow.setDifyApiKeyCipher(secretCipher.encrypt(apiKey));
+        workflow.setDifyBoundTime(LocalDateTime.now());
+        workflow.setNodeCount(0);
+        workflow.setEdgeCount(0);
+        workflow.setCreateTime(LocalDateTime.now());
+        workflow.setUpdateTime(LocalDateTime.now());
+        workflowMapper.insert(workflow);
+        return toWorkflowVO(workflow);
+    }
+
+    private WorkflowVO toWorkflowVO(BizWorkflow workflow) {
+        WorkflowVO vo = new WorkflowVO();
+        vo.setId(workflow.getId());
+        vo.setName(workflow.getName());
+        vo.setDescription(workflow.getDescription());
+        vo.setStatus(workflow.getStatus());
+        vo.setVersion(workflow.getVersion());
+        vo.setEngineType(BizWorkflow.ENGINE_DIFY);
+        vo.setDifyAppId(workflow.getDifyAppId());
+        vo.setDifyReady(toVO(workflow).getReady());
+        vo.setUpdateTime(workflow.getUpdateTime());
+        return vo;
+    }
+
+    /** 流程名在租户内唯一，重名时追加应用 ID 前缀，避免接入被唯一索引阻断。 */
+    private String availableName(String appName, String appId) {
+        String base = StringUtils.hasText(appName) ? appName.trim() : "工作流应用 " + appId;
+        if (!nameTaken(base, null)) {
+            return base;
+        }
+        String suffix = appId.length() > 8 ? appId.substring(0, 8) : appId;
+        String candidate = base + " (" + suffix + ")";
+        return nameTaken(candidate, null) ? base + " (" + appId + ")" : candidate;
+    }
+
+    private boolean nameTaken(String name, Long excludeId) {
+        LambdaQueryWrapper<BizWorkflow> wrapper = new LambdaQueryWrapper<BizWorkflow>()
+                .eq(BizWorkflow::getName, name);
+        if (excludeId != null) {
+            wrapper.ne(BizWorkflow::getId, excludeId);
+        }
+        Long count = workflowMapper.selectCount(wrapper);
+        return count != null && count > 0;
     }
 
     /**

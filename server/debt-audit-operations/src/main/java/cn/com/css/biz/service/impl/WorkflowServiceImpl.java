@@ -10,6 +10,8 @@ import cn.com.css.biz.dto.WorkflowRunRequest;
 import cn.com.css.biz.dto.WorkflowRunVO;
 import cn.com.css.biz.dto.WorkflowSaveRequest;
 import cn.com.css.biz.dto.WorkflowStepValidationVO;
+import cn.com.css.biz.dto.WorkflowBindableVO;
+import cn.com.css.biz.dto.WorkflowDifyAppVO;
 import cn.com.css.biz.dto.WorkflowVO;
 import cn.com.css.biz.entity.BizWorkflow;
 import cn.com.css.biz.entity.BizWorkflowNodeLog;
@@ -20,6 +22,7 @@ import cn.com.css.biz.mapper.BizWorkflowNodeLogMapper;
 import cn.com.css.biz.mapper.BizWorkflowRunMapper;
 import cn.com.css.biz.mapper.BizWorkflowStepMapper;
 import cn.com.css.biz.service.WorkflowDesignService;
+import cn.com.css.biz.service.WorkflowDifyBindingService;
 import cn.com.css.biz.service.WorkflowService;
 import cn.com.css.biz.workflow.WorkflowStepConverter;
 import cn.com.css.biz.workflow.WorkflowStepValidator;
@@ -96,6 +99,7 @@ public class WorkflowServiceImpl implements WorkflowService {
     private final WorkflowExecutor executor;
     private final WorkflowRunAsyncRunner runRunner;
     private final WorkflowDesignService designService;
+    private final WorkflowDifyBindingService difyBindingService;
     private final ObjectMapper objectMapper;
     private final ApplicationEventPublisher eventPublisher;
 
@@ -114,6 +118,45 @@ public class WorkflowServiceImpl implements WorkflowService {
                     vo.setRunCount(lastRun == null ? 0 : lastRun.getRunCount());
                     return vo;
                 }).toList();
+    }
+
+    @Override
+    public WorkflowBindableVO executionOptions(Long includeId) {
+        List<WorkflowVO> difyFlows = list().stream()
+                .filter(item -> BizWorkflow.ENGINE_DIFY.equalsIgnoreCase(item.getEngineType()))
+                .toList();
+        List<WorkflowDifyAppVO> liveApps = readLiveDifyApps();
+        List<WorkflowVO> bindable = new ArrayList<>(liveApps == null
+                ? difyFlows
+                : difyFlows.stream()
+                        .filter(item -> item.getDifyAppId() != null && liveApps.stream()
+                                .anyMatch(app -> item.getDifyAppId().equals(app.getAppId())))
+                        .toList());
+        if (includeId != null && bindable.stream().noneMatch(item -> includeId.equals(item.getId()))) {
+            BizWorkflow bound = workflowMapper.selectById(includeId);
+            if (bound != null) {
+                WorkflowVO stale = toVO(bound);
+                stale.setStale(true);
+                bindable.add(stale);
+            }
+        }
+
+        WorkflowBindableVO result = new WorkflowBindableVO();
+        result.setWorkflows(bindable);
+        result.setUnboundApps(liveApps == null ? List.of() : liveApps.stream()
+                .filter(app -> app.getBoundWorkflowId() == null)
+                .toList());
+        return result;
+    }
+
+    /** 工作流应用清单不可达时返回 null，由调用方回退到本地 Dify 流程。 */
+    private List<WorkflowDifyAppVO> readLiveDifyApps() {
+        try {
+            return difyBindingService.listDifyApps();
+        } catch (RuntimeException e) {
+            log.warn("读取工作流应用清单失败，任务流程选项回退为本地 Dify 流程：{}", e.getMessage());
+            return null;
+        }
     }
 
     @Override

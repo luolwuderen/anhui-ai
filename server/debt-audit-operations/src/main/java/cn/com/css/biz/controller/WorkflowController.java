@@ -7,6 +7,7 @@ import cn.com.css.biz.dto.WorkflowDifyAppVO;
 import cn.com.css.biz.dto.WorkflowDifyBindRequest;
 import cn.com.css.biz.dto.WorkflowDifyBindingVO;
 import cn.com.css.biz.dto.WorkflowModeRequest;
+import cn.com.css.biz.dto.WorkflowBindableVO;
 import cn.com.css.biz.dto.WorkflowNodeLogVO;
 import cn.com.css.biz.dto.WorkflowNodeSpecVO;
 import cn.com.css.biz.dto.WorkflowRunRequest;
@@ -31,6 +32,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -51,6 +53,24 @@ public class WorkflowController {
     @PreAuthorize("hasAuthority('workflow:design')")
     public Result<List<WorkflowVO>> list() {
         return Result.ok(workflowService.list());
+    }
+
+    /**
+     * 任务配置可选执行流程：与「工作流应用」页面保持一致，返回已接入的 Dify 流程，
+     * 以及尚未接入的应用；includeId 用于回显已绑定但应用已删除的流程。
+     */
+    @GetMapping("/bindable")
+    @PreAuthorize("hasAnyAuthority('workflow:design', 'task:create', 'task:update')")
+    public Result<WorkflowBindableVO> bindable(@RequestParam(required = false) Long includeId) {
+        return Result.ok(workflowService.executionOptions(includeId));
+    }
+
+    /** 把「工作流应用」页面创建的应用接入本地流程台账，供任务绑定执行。 */
+    @PostMapping("/dify/adopt")
+    @AuditLog(module = "工作流编排", action = "接入工作流应用")
+    @PreAuthorize("hasAnyAuthority('workflow:save', 'task:create', 'task:update')")
+    public Result<WorkflowVO> adoptDifyApp(@RequestBody WorkflowDifyBindRequest request) {
+        return Result.ok(difyBindingService.adopt(request == null ? null : request.getAppId()));
     }
 
     /** 节点目录：步骤编排的节点面板数据来源。 */

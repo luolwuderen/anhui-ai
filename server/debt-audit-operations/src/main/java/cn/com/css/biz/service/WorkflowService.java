@@ -1,6 +1,7 @@
 package cn.com.css.biz.service;
 
 import cn.com.css.biz.dto.WorkflowDebugNodeRequest;
+import cn.com.css.biz.dto.WorkflowBindableVO;
 import cn.com.css.biz.dto.WorkflowDebugResumeRequest;
 import cn.com.css.biz.dto.WorkflowDebugRunRequest;
 import cn.com.css.biz.dto.WorkflowRunRequest;
@@ -19,6 +20,15 @@ import java.util.Map;
 public interface WorkflowService {
 
     List<WorkflowVO> list();
+
+    /**
+     * 任务可绑定的执行流程：只保留 Dify 引擎、且绑定的应用仍存在于「工作流应用」侧的流程，
+     * 同时给出尚未接入本地台账的应用，供任务配置按需接入。
+     *
+     * @param includeId 当前任务已绑定的流程 ID；即使其应用已被删除也一并返回并标记 stale，
+     *                  避免编辑历史任务时静默丢绑定
+     */
+    WorkflowBindableVO executionOptions(Long includeId);
 
     WorkflowVO detail(Long id);
 

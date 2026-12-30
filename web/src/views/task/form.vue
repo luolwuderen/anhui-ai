@@ -17,11 +17,18 @@
         </div>
         <div class="field">
           <label>评审流程</label>
-          <select v-model="form.workflowId">
-            <option :value="null">未绑定（内置执行器）</option>
-            <option v-for="item in workflowOptions" :key="item.id" :value="item.id">
-              {{ item.name }}{{ item.status === 'ENABLED' ? '' : '（未启用）' }}
-            </option>
+          <select v-model="workflowSelection" :disabled="adopting" @change="onWorkflowChange">
+            <option value="">未绑定（内置执行器）</option>
+            <optgroup v-if="workflowOptions.length" label="已接入流程">
+              <option v-for="item in workflowOptions" :key="item.id" :value="`wf:${item.id}`">
+                {{ workflowLabel(item) }}
+              </option>
+            </optgroup>
+            <optgroup v-if="workflowApps.length" label="工作流应用（选择后自动接入）">
+              <option v-for="app in workflowApps" :key="app.appId" :value="`app:${app.appId}`">
+                {{ app.name }}
+              </option>
+            </optgroup>
           </select>
         </div>
       </div>
@@ -366,7 +373,12 @@
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { createTask, fetchProjectOptions, fetchProjects, fetchTaskDetail, updateTask } from '@/api/task'
-import { fetchWorkflows, type WorkflowItem } from '@/api/workflow'
+import {
+  adoptDifyApp,
+  fetchWorkflowExecutionOptions,
+  type WorkflowDifyApp,
+  type WorkflowItem
+} from '@/api/workflow'
 import { deleteProjects } from '@/api/project'
 import { fetchDicts } from '@/api/system'
 import ProjectArchiveModal from '@/components/ProjectArchiveModal.vue'
@@ -406,6 +418,9 @@ const form = reactive({
 
 const dicts = ref<DictMap>({})
 const workflowOptions = ref<WorkflowItem[]>([])
+const workflowApps = ref<WorkflowDifyApp[]>([])
+const workflowSelection = ref('')
+const adopting = ref(false)
 const projectOptions = reactive({
   regions: [] as string[],
   units: [] as string[],
@@ -479,13 +494,59 @@ async function loadDicts() {
   }
 }
 
-/** 执行工作流取真实流程列表，停用流程仍展示并标注，便于识别历史绑定 */
-async function loadWorkflows() {
+/**
+ * 评审流程与「工作流应用」页面同源：已接入的 Dify 流程直接可选；
+ * 工作流应用侧新建、本地尚未接入的应用，选中后按需接入再绑定。
+ */
+async function loadWorkflows(includeId?: number | null) {
   try {
-    workflowOptions.value = await fetchWorkflows()
+    const data = await fetchWorkflowExecutionOptions(includeId ?? undefined)
+    workflowOptions.value = data.workflows || []
+    workflowApps.value = data.unboundApps || []
   } catch {
     workflowOptions.value = []
+    workflowApps.value = []
   }
+  syncWorkflowSelection()
+}
+
+function syncWorkflowSelection() {
+  workflowSelection.value = form.workflowId ? `wf:${form.workflowId}` : ''
+}
+
+async function onWorkflowChange() {
+  const value = workflowSelection.value
+  if (!value) {
+    form.workflowId = null
+    return
+  }
+  if (value.startsWith('wf:')) {
+    form.workflowId = Number(value.slice(3))
+    return
+  }
+  const appId = value.slice(4)
+  const app = workflowApps.value.find((item) => item.appId === appId)
+  adopting.value = true
+  try {
+    const adopted = await adoptDifyApp(appId)
+    workflowOptions.value = [adopted, ...workflowOptions.value]
+    workflowApps.value = workflowApps.value.filter((item) => item.appId !== appId)
+    form.workflowId = adopted.id
+    workflowSelection.value = `wf:${adopted.id}`
+    toast(`工作流应用「${adopted.name || app?.name || ''}」已接入，可直接绑定执行`)
+  } catch {
+    // 请求层已提示失败原因，回退到当前已绑定值
+    syncWorkflowSelection()
+  } finally {
+    adopting.value = false
+  }
+}
+
+function workflowLabel(item: WorkflowItem) {
+  if (item.stale) {
+    return `${item.name}（应用已删除）`
+  }
+  return item.status === 'ENABLED' ? item.name : `${item.name}（未启用）`
 }
 
 async function loadProjectOptions() {
@@ -707,7 +768,8 @@ async function save() {
   }
   if (form.workflowId) {
     const bound = workflowOptions.value.find((item) => item.id === form.workflowId)
-    if (bound && bound.status !== 'ENABLED') {
+    // 已删除应用的存量绑定可保留保存，避免用户无法修改其他字段；执行时会提示重新绑定
+    if (bound && bound.status !== 'ENABLED' && !bound.stale) {
       toast(`执行工作流「${bound.name}」未启用，请先在编排页面启用后再绑定`, 'err')
       return
     }
@@ -781,11 +843,12 @@ async function save() {
 }
 
 onMounted(async () => {
-  await Promise.all([loadDicts(), loadProjectOptions(), loadWorkflows()])
+  await Promise.all([loadDicts(), loadProjectOptions()])
   applyDictDefaults()
   await loadProjects()
   if (isEdit.value) {
     await loadDetail()
   }
+  await loadWorkflows(isEdit.value ? form.workflowId : null)
 })
 </script>

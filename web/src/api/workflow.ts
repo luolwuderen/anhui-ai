@@ -37,6 +37,8 @@ export interface WorkflowItem {
   difyAppId?: string | null
   difyEmbedUrl?: string | null
   difyReady?: boolean | null
+  /** 任务可选流程接口返回：绑定的 Dify 应用已在「工作流应用」侧删除 */
+  stale?: boolean | null
   versionNo?: number
   publishedBy?: string | null
   publishedAt?: string | null
@@ -200,6 +202,25 @@ export interface WorkflowDebugRunRequest {
 
 export function fetchWorkflows() {
   return request.get('/workflows') as Promise<WorkflowItem[]>
+}
+
+/** 任务可选执行流程：已接入的流程 + 尚未接入的工作流应用 */
+export interface WorkflowBindable {
+  workflows: WorkflowItem[]
+  unboundApps: WorkflowDifyApp[]
+}
+
+/**
+ * 任务配置可选执行流程：与「工作流应用」页面同源，含已接入的 Dify 流程与尚未接入的应用；
+ * includeId 用于编辑任务时回显已绑定但应用已删除的流程。
+ */
+export function fetchWorkflowExecutionOptions(includeId?: number) {
+  return request.get('/workflows/bindable', { params: includeId ? { includeId } : {} }) as Promise<WorkflowBindable>
+}
+
+/** 把工作流应用页面创建的应用接入本地流程台账，返回对应的本地流程 */
+export function adoptDifyApp(appId: string) {
+  return request.post('/workflows/dify/adopt', { appId }) as Promise<WorkflowItem>
 }
 
 export interface WorkflowDifyBinding {

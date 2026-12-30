@@ -8,6 +8,7 @@ import cn.com.css.biz.dto.WorkflowDebugRunRequest;
 import cn.com.css.biz.dto.WorkflowRunRequest;
 import cn.com.css.biz.dto.WorkflowRunVO;
 import cn.com.css.biz.dto.WorkflowSaveRequest;
+import cn.com.css.biz.dto.WorkflowBindableVO;
 import cn.com.css.biz.dto.WorkflowVO;
 import cn.com.css.biz.entity.BizWorkflow;
 import cn.com.css.biz.entity.BizWorkflowRun;
@@ -92,6 +93,9 @@ class WorkflowServiceTest {
     @Mock
     private org.springframework.context.ApplicationEventPublisher eventPublisher;
 
+    @Mock
+    private WorkflowDifyBindingService difyBindingService;
+
     private WorkflowService service;
 
     @BeforeEach
@@ -100,7 +104,8 @@ class WorkflowServiceTest {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""),
                 BizWorkflowRun.class);
         service = new WorkflowServiceImpl(workflowMapper, runMapper, stepMapper, nodeLogMapper, validator,
-                stepValidator, executor, runRunner, designService, new ObjectMapper(), eventPublisher);
+                stepValidator, executor, runRunner, designService, difyBindingService, new ObjectMapper(),
+                eventPublisher);
     }
 
     @Test
@@ -158,6 +163,76 @@ class WorkflowServiceTest {
         assertThatThrownBy(() -> service.save(3L, request("标准审核流程")))
                 .isInstanceOf(BizException.class)
                 .hasMessageContaining("请先停用");
+    }
+
+    @Test
+    @DisplayName("任务可选流程：只保留应用仍存在的 Dify 流程，已删除应用的绑定项回显并标记失效")
+    void listBindableKeepsOnlyLiveDifyApps() {
+        BizWorkflow alive = workflow(11L);
+        alive.setEngineType(BizWorkflow.ENGINE_DIFY);
+        alive.setDifyAppId("app-alive");
+        BizWorkflow removed = workflow(12L);
+        removed.setEngineType(BizWorkflow.ENGINE_DIFY);
+        removed.setDifyAppId("app-removed");
+        BizWorkflow local = workflow(13L);
+        local.setEngineType(BizWorkflow.ENGINE_LOCAL);
+        when(workflowMapper.selectList(any())).thenReturn(List.of(alive, removed, local));
+        when(runMapper.selectLastRuns()).thenReturn(List.of());
+        cn.com.css.biz.dto.WorkflowDifyAppVO app = new cn.com.css.biz.dto.WorkflowDifyAppVO();
+        app.setAppId("app-alive");
+        when(difyBindingService.listDifyApps()).thenReturn(List.of(app));
+        when(workflowMapper.selectById(12L)).thenReturn(removed);
+
+        WorkflowBindableVO result = service.executionOptions(12L);
+
+        assertThat(result.getWorkflows()).extracting(WorkflowVO::getId).containsExactly(11L, 12L);
+        assertThat(result.getWorkflows().get(1).getStale()).isTrue();
+        assertThat(result.getWorkflows().get(0).getStale()).isNull();
+        // 测试数据未标注占用关系，应用按「未接入」返回
+        assertThat(result.getUnboundApps()).extracting(cn.com.css.biz.dto.WorkflowDifyAppVO::getAppId)
+                .containsExactly("app-alive");
+    }
+
+    @Test
+    @DisplayName("任务可选流程：返回尚未接入本地台账的工作流应用")
+    void executionOptionsListsUnboundApps() {
+        BizWorkflow alive = workflow(31L);
+        alive.setEngineType(BizWorkflow.ENGINE_DIFY);
+        alive.setDifyAppId("app-alive");
+        when(workflowMapper.selectList(any())).thenReturn(List.of(alive));
+        when(runMapper.selectLastRuns()).thenReturn(List.of());
+        cn.com.css.biz.dto.WorkflowDifyAppVO bound = new cn.com.css.biz.dto.WorkflowDifyAppVO();
+        bound.setAppId("app-alive");
+        bound.setName("已接入应用");
+        bound.setBoundWorkflowId(31L);
+        cn.com.css.biz.dto.WorkflowDifyAppVO fresh = new cn.com.css.biz.dto.WorkflowDifyAppVO();
+        fresh.setAppId("app-new");
+        fresh.setName("新建应用");
+        when(difyBindingService.listDifyApps()).thenReturn(List.of(bound, fresh));
+
+        WorkflowBindableVO result = service.executionOptions(null);
+
+        assertThat(result.getWorkflows()).extracting(WorkflowVO::getId).containsExactly(31L);
+        assertThat(result.getUnboundApps()).extracting(cn.com.css.biz.dto.WorkflowDifyAppVO::getAppId)
+                .containsExactly("app-new");
+    }
+
+    @Test
+    @DisplayName("任务可选流程：工作流应用清单不可达时回退为全部 Dify 流程")
+    void listBindableFallsBackWhenDifyUnavailable() {
+        BizWorkflow dify = workflow(21L);
+        dify.setEngineType(BizWorkflow.ENGINE_DIFY);
+        dify.setDifyAppId("app-any");
+        BizWorkflow local = workflow(22L);
+        local.setEngineType(BizWorkflow.ENGINE_LOCAL);
+        when(workflowMapper.selectList(any())).thenReturn(List.of(dify, local));
+        when(runMapper.selectLastRuns()).thenReturn(List.of());
+        when(difyBindingService.listDifyApps()).thenThrow(new BizException("Dify 控制台会话不可用"));
+
+        WorkflowBindableVO result = service.executionOptions(null);
+
+        assertThat(result.getWorkflows()).extracting(WorkflowVO::getId).containsExactly(21L);
+        assertThat(result.getUnboundApps()).isEmpty();
     }
 
     @Test

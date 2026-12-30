@@ -26,6 +26,8 @@ public class WorkflowVO {
     private String difyEmbedUrl;
     /** Dify 应用凭证与嵌入地址是否就绪 */
     private Boolean difyReady;
+    /** 仅任务可选流程接口返回：该流程绑定的 Dify 应用已在「工作流应用」侧删除 */
+    private Boolean stale;
     private Integer versionNo;
     private String failStrategy;
     private Integer nodeCount;
